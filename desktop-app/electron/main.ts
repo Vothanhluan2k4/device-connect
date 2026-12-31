@@ -33,14 +33,24 @@ const sessionManager = new SessionManager(
   aoaManager,
 );
 
+function resolveAppIconPath(): string | undefined {
+  const candidates = [
+    path.join(__dirname, '..', '..', 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
+    path.join(__dirname, '..', '..', 'dist', 'icon.png'),
+    path.join(process.resourcesPath ?? '', 'icon.ico'),
+  ];
+  return candidates.find((p) => fs.existsSync(p));
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1220,
     height: 820,
     minWidth: 920,
     minHeight: 640,
-    backgroundColor: '#0c0e12',
+    backgroundColor: '#0b0d10',
     title: 'Device Connect',
+    icon: resolveAppIconPath(),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

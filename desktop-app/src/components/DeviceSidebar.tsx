@@ -68,6 +68,13 @@ export function DeviceSidebar({
     >
       <div className="sidebar-header">
         <div className="sidebar-title-group">
+          <img
+            src="./icon.svg"
+            alt=""
+            width={20}
+            height={20}
+            style={{ borderRadius: 5, display: 'block', flexShrink: 0 }}
+          />
           <span className="sidebar-title">Thiết bị</span>
           <span className="count-pill">{devices.length}</span>
         </div>

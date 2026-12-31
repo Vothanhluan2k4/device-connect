@@ -11,7 +11,6 @@ import {
   PanelLeft,
   Power,
   SlidersHorizontal,
-  Smartphone,
   Square,
   Volume1,
   Volume2,
@@ -511,9 +510,13 @@ export function App() {
             </>
           ) : (
             <div className="empty-stage">
-              <div className="empty-icon-box">
-                <Smartphone size={24} />
-              </div>
+              <img
+                src="./icon.svg"
+                alt="Device Connect"
+                width={56}
+                height={56}
+                style={{ borderRadius: 14, boxShadow: '0 10px 28px rgba(0, 0, 0, 0.45)' }}
+              />
               <h2>Kết nối điện thoại để bắt đầu</h2>
               <div className="quick-steps">
                 <div className="quick-step-card">
