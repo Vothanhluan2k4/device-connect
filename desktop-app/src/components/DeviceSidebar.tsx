@@ -1,8 +1,20 @@
 import { useState } from 'react';
-import { Download, Play, Plug, RefreshCw, Smartphone, Unplug, Wifi, Wrench } from 'lucide-react';
+import {
+  Activity,
+  ArrowRight,
+  Download,
+  Info,
+  Play,
+  RefreshCw,
+  Settings,
+  Smartphone,
+  Square,
+  Wifi,
+} from 'lucide-react';
 import { DiscoveredDevice, EnvironmentDiagnostics, SessionInfo } from '@shared/protocol';
 
 interface DeviceSidebarProps {
+  collapsed: boolean;
   devices: DiscoveredDevice[];
   activeSession: SessionInfo | null;
   diagnostics: EnvironmentDiagnostics | null;
@@ -13,10 +25,21 @@ interface DeviceSidebarProps {
   onDisconnect: () => void;
   onInstallApk: (serial: string) => void;
   onLaunchApp: (serial: string) => void;
-  onOpenTroubleshooter: () => void;
+  onOpenSettings: (tab: 'quality' | 'system') => void;
+}
+
+function formatDeviceSubtitle(dev: DiscoveredDevice): string {
+  if (dev.transport === 'usb-net') return `USB · ${dev.host ?? dev.model}`;
+  if (dev.transport === 'lan') return `Wi-Fi · ${dev.host ?? dev.model}`;
+  if (dev.transport === 'aoa-usb') return 'USB · AOA';
+  if (dev.transport === 'adb-usb') {
+    return dev.state === 'unauthorized' ? 'ADB · Chờ xác nhận' : 'ADB · USB';
+  }
+  return 'iOS · USB';
 }
 
 export function DeviceSidebar({
+  collapsed,
   devices,
   activeSession,
   diagnostics,
@@ -27,7 +50,7 @@ export function DeviceSidebar({
   onDisconnect,
   onInstallApk,
   onLaunchApp,
-  onOpenTroubleshooter,
+  onOpenSettings,
 }: DeviceSidebarProps) {
   const [directIp, setDirectIp] = useState('');
 
@@ -38,63 +61,45 @@ export function DeviceSidebar({
   };
 
   return (
-    <aside className="sidebar" aria-label="USB Device Manager">
+    <aside
+      className={`sidebar ${collapsed ? 'collapsed' : ''}`}
+      aria-label="Danh sách thiết bị"
+      aria-hidden={collapsed}
+    >
       <div className="sidebar-header">
-        <div className="brand-mark">
-          <span className="brand-eyebrow">PLUG &amp; MIRROR</span>
-          <h1 className="brand-title">Device Connect</h1>
+        <div className="sidebar-title-group">
+          <span className="sidebar-title">Thiết bị</span>
+          <span className="count-pill">{devices.length}</span>
         </div>
         <button
           type="button"
-          className="btn btn-icon"
+          className="icon-btn ghost tip tip-bottom tip-left"
+          data-tip="Làm mới"
+          aria-label="Làm mới danh sách thiết bị"
           onClick={onRefresh}
-          aria-label="Refresh connected USB devices"
-          title="Refresh devices"
         >
           <RefreshCw size={14} />
         </button>
       </div>
 
-      <div className="sidebar-section-label">
-        <span>Connected Devices</span>
-        <span>{devices.length}</span>
-      </div>
-
       <div className="device-list" role="list">
         {devices.length === 0 ? (
-          <div className="device-card" role="status">
-            <div className="device-name">No devices detected</div>
-            <div className="device-meta">
-              Plug in USB cable (enable USB Tethering or start Device Connect on phone) — no USB
-              Debugging required.
-            </div>
+          <div className="device-empty" role="status">
+            <div className="device-name">Chưa tìm thấy thiết bị</div>
+            <div className="device-sub">Cắm cáp USB hoặc mở app cùng Wi-Fi</div>
           </div>
         ) : (
           devices.map((dev) => {
             const isConnected = activeSession?.deviceId === dev.id;
             const isBusy = busyDeviceId === dev.id;
-            const pillClass =
+            const dotClass =
               dev.platform === 'ios'
                 ? 'ios'
                 : dev.state === 'ready'
-                  ? 'ready'
+                  ? ''
                   : dev.state === 'unauthorized'
                     ? 'warn'
                     : 'offline';
-
-            const transportBadge =
-              dev.transport === 'usb-net'
-                ? 'USB TETHER (NO DEBUG)'
-                : dev.transport === 'lan'
-                  ? 'WI-FI / LAN (NO DEBUG)'
-                  : dev.transport === 'aoa-usb'
-                    ? 'USB AOA (WINUSB)'
-                    : dev.transport === 'adb-usb'
-                      ? 'ADB (OPTIONAL)'
-                      : 'iOS USB';
-
-            const isNetOrAoa =
-              dev.transport === 'usb-net' || dev.transport === 'lan' || dev.transport === 'aoa-usb';
 
             return (
               <div
@@ -102,114 +107,87 @@ export function DeviceSidebar({
                 role="listitem"
                 className={`device-card ${isConnected ? 'active' : ''}`}
               >
-                <div className="device-card-top">
-                  <div>
-                    <div className="device-name">
-                      {dev.transport === 'lan' ? (
-                        <Wifi size={13} style={{ verticalAlign: '-2px', marginRight: 5 }} />
-                      ) : (
-                        <Smartphone size={13} style={{ verticalAlign: '-2px', marginRight: 5 }} />
-                      )}
-                      {dev.name}
+                <div className="device-row">
+                  <div className="device-ident">
+                    <div className="device-avatar">
+                      {dev.transport === 'lan' ? <Wifi size={15} /> : <Smartphone size={15} />}
+                      <span className={`device-avatar-dot ${dotClass}`} />
                     </div>
-                    <div className="device-meta">
-                      {transportBadge} • {dev.model}
+                    <div className="device-text">
+                      <div className="device-name" title={dev.name}>
+                        {dev.name}
+                      </div>
+                      <div className="device-sub" title={formatDeviceSubtitle(dev)}>
+                        {formatDeviceSubtitle(dev)}
+                      </div>
                     </div>
                   </div>
-                  <span className={`status-pill ${pillClass}`}>{dev.state}</span>
-                </div>
 
-                <div className="device-actions">
-                  {isNetOrAoa && (
-                    <>
-                      {isConnected ? (
+                  <div className="device-icon-actions">
+                    {dev.transport === 'adb-usb' && dev.state === 'ready' && dev.apkInstalled === false && (
+                      <button
+                        type="button"
+                        className="icon-btn tip tip-bottom tip-left"
+                        data-tip="Cài app Android"
+                        aria-label="Cài app Android"
+                        disabled={isBusy}
+                        onClick={() => onInstallApk(dev.id)}
+                      >
+                        <Download size={14} />
+                      </button>
+                    )}
+
+                    {dev.transport === 'adb-usb' && dev.state === 'ready' && dev.apkInstalled !== false && !isConnected && (
+                      <button
+                        type="button"
+                        className="icon-btn tip tip-bottom tip-left"
+                        data-tip="Mở app điện thoại"
+                        aria-label="Mở app trên điện thoại"
+                        disabled={isBusy}
+                        onClick={() => onLaunchApp(dev.id)}
+                      >
+                        <Smartphone size={14} />
+                      </button>
+                    )}
+
+                    {dev.platform === 'android' && dev.state === 'ready' && (
+                      isConnected ? (
                         <button
                           type="button"
-                          className="btn btn-danger"
+                          className="icon-btn danger tip tip-bottom tip-left"
+                          data-tip="Ngắt kết nối"
+                          aria-label="Ngắt kết nối"
                           disabled={isBusy}
                           onClick={onDisconnect}
                         >
-                          <Unplug size={12} />
-                          Disconnect
+                          <Square size={12} fill="currentColor" />
                         </button>
                       ) : (
                         <button
                           type="button"
-                          className={dev.transport === 'aoa-usb' ? 'btn' : 'btn btn-primary'}
+                          className={`icon-btn ${dev.transport === 'aoa-usb' ? '' : 'primary'} tip tip-bottom tip-left`}
+                          data-tip={dev.transport === 'aoa-usb' ? 'Kết nối USB AOA' : 'Kết nối'}
+                          aria-label={`Kết nối ${dev.name}`}
                           disabled={isBusy}
                           onClick={() => onConnect(dev)}
                         >
-                          <Plug size={12} />
-                          {isBusy
-                            ? 'Connecting…'
-                            : dev.transport === 'aoa-usb'
-                              ? 'Mirror (AOA)'
-                              : 'Mirror Now'}
+                          <Play size={13} fill="currentColor" />
                         </button>
-                      )}
-                    </>
-                  )}
+                      )
+                    )}
 
-                  {dev.transport === 'adb-usb' && dev.state === 'ready' && (
-                    <>
-                      {dev.apkInstalled === false && (
-                        <button
-                          type="button"
-                          className="btn"
-                          disabled={isBusy}
-                          onClick={() => onInstallApk(dev.id)}
-                        >
-                          <Download size={12} />
-                          Install APK
-                        </button>
-                      )}
-                      {dev.apkInstalled !== false && !isConnected && (
-                        <button
-                          type="button"
-                          className="btn"
-                          disabled={isBusy}
-                          onClick={() => onLaunchApp(dev.id)}
-                          title="Launch Android companion app"
-                        >
-                          <Play size={12} />
-                          Launch
-                        </button>
-                      )}
-                      {isConnected ? (
-                        <button
-                          type="button"
-                          className="btn btn-danger"
-                          disabled={isBusy}
-                          onClick={onDisconnect}
-                        >
-                          <Unplug size={12} />
-                          Disconnect
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="btn btn-primary"
-                          disabled={isBusy}
-                          onClick={() => onConnect(dev)}
-                        >
-                          <Plug size={12} />
-                          {isBusy ? 'Connecting…' : 'Mirror (ADB)'}
-                        </button>
-                      )}
-                    </>
-                  )}
-
-                  {dev.transport === 'adb-usb' && dev.state === 'unauthorized' && (
-                    <div className="device-meta">
-                      Use USB Tethering / LAN (no debugging) or tap Allow USB debugging.
-                    </div>
-                  )}
-
-                  {dev.platform === 'ios' && (
-                    <button type="button" className="btn" onClick={onOpenTroubleshooter}>
-                      iOS USB &amp; BLE Setup
-                    </button>
-                  )}
+                    {dev.platform === 'ios' && (
+                      <button
+                        type="button"
+                        className="icon-btn info tip tip-bottom tip-left"
+                        data-tip="Hướng dẫn iOS"
+                        aria-label="Xem hướng dẫn kết nối iOS"
+                        onClick={() => onOpenSettings('system')}
+                      >
+                        <Info size={14} />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             );
@@ -217,65 +195,51 @@ export function DeviceSidebar({
         )}
       </div>
 
-      <form
-        onSubmit={handleDirectSubmit}
-        style={{
-          padding: '10px 12px',
-          borderTop: '1px solid var(--border-subtle)',
-          display: 'flex',
-          gap: 6,
-        }}
-      >
+      <form className="ip-form" onSubmit={handleDirectSubmit}>
         <input
           type="text"
-          aria-label="Phone USB Tether or Wi-Fi IP address"
-          placeholder="IP điện thoại (vd: 192.168.42.129)"
+          className="ip-input"
+          aria-label="Nhập địa chỉ IP điện thoại"
+          placeholder="Nhập IP (vd: 192.168.42.129)"
           value={directIp}
           onChange={(e) => setDirectIp(e.target.value)}
-          style={{
-            flex: 1,
-            minWidth: 0,
-            background: 'var(--bg-elevated)',
-            border: '1px solid var(--border-subtle)',
-            borderRadius: 'var(--radius-sm)',
-            padding: '5px 8px',
-            fontSize: 11,
-            fontFamily: 'var(--font-mono)',
-          }}
         />
         <button
           type="submit"
-          className="btn btn-primary"
+          className="icon-btn primary tip tip-left"
+          data-tip="Kết nối tới IP"
+          aria-label="Kết nối tới địa chỉ IP"
           disabled={!directIp.trim() || busyDeviceId === 'direct-ip'}
-          style={{ padding: '5px 9px' }}
         >
-          Go
+          <ArrowRight size={14} />
         </button>
       </form>
 
       <div className="sidebar-footer">
-        <div className="diag-grid">
-          <div className="diag-item">
-            <span className={`dot ${diagnostics?.usbAoaAvailable ? 'ok' : 'missing'}`} />
-            <span>USB / Net</span>
-          </div>
-          <div className="diag-item">
-            <span className={`dot ${diagnostics?.ffmpegPath ? 'ok' : 'missing'}`} />
-            <span>FFmpeg</span>
-          </div>
-          <div className="diag-item">
-            <span className={`dot ${diagnostics?.adbPath ? 'ok' : 'missing'}`} />
-            <span>ADB Opt.</span>
-          </div>
-          <div className="diag-item">
-            <span className={`dot ${diagnostics?.usbmuxAvailable ? 'ok' : 'missing'}`} />
-            <span>usbmuxd</span>
-          </div>
+        <div className="footer-status">
+          <span className={`status-dot ${diagnostics?.usbAoaAvailable ? '' : 'warn'}`} />
+          <span>{activeSession ? 'Đang kết nối' : 'Sẵn sàng'}</span>
         </div>
-        <button type="button" className="btn" onClick={onOpenTroubleshooter}>
-          <Wrench size={12} />
-          Diagnostics &amp; Setup Guide
-        </button>
+        <div className="footer-icons">
+          <button
+            type="button"
+            className="icon-btn ghost tip tip-left"
+            data-tip="Trạng thái hệ thống"
+            aria-label="Trạng thái hệ thống"
+            onClick={() => onOpenSettings('system')}
+          >
+            <Activity size={14} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn ghost tip tip-left"
+            data-tip="Cài đặt"
+            aria-label="Cài đặt chất lượng"
+            onClick={() => onOpenSettings('quality')}
+          >
+            <Settings size={14} />
+          </button>
+        </div>
       </div>
     </aside>
   );

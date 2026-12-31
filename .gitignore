@@ -17,6 +17,7 @@ pnpm-debug.log*
 
 # Android / Gradle
 android-app/.gradle/
+android-app/.kotlin/
 android-app/build/
 android-app/app/build/
 android-app/local.properties
