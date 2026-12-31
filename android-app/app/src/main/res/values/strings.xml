@@ -16,7 +16,9 @@
     <string name="pill_live">Đang chiếu</string>
     <string name="label_address">ĐỊA CHỈ KẾT NỐI</string>
     <string name="label_audio">Âm thanh</string>
+    <string name="hint_audio">Âm thanh máy</string>
     <string name="label_control">Điều khiển</string>
+    <string name="hint_control">Chạm từ laptop</string>
     <string name="state_on">Bật</string>
     <string name="state_off">Tắt</string>
     <string name="state_granted">Đã bật</string>

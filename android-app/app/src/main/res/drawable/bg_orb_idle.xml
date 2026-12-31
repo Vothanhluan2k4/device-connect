@@ -1,8 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="oval">
-    <solid android:color="#181C23" />
-    <stroke
-        android:width="1.5dp"
-        android:color="#26FFFFFF" />
-</shape>
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="#22FFFFFF">
+    <item>
+        <shape android:shape="oval">
+            <gradient
+                android:angle="135"
+                android:endColor="#12161D"
+                android:startColor="#202632"
+                android:type="linear" />
+            <stroke
+                android:width="1.5dp"
+                android:color="#2EFFFFFF" />
+        </shape>
+    </item>
+</ripple>

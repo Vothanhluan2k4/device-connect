@@ -13,8 +13,9 @@ import android.view.animation.LinearInterpolator
 import kotlin.math.min
 
 /**
- * Draws 3 staggered concentric radar ripples and a smoothly rotating dashed orbital ring
- * around the central power button while screen mirroring is active.
+ * Draws subtle architectural idle guide rings around the central power orb,
+ * transitioning smoothly into 3 staggered concentric sonar ripples and a rotating
+ * dashed emerald orbital arc while screen mirroring is active.
  */
 class RadarOrbitView @JvmOverloads constructor(
     context: Context,
@@ -23,6 +24,12 @@ class RadarOrbitView @JvmOverloads constructor(
 ) : View(context, attrs, defStyleAttr) {
 
     private val density = resources.displayMetrics.density
+
+    private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1f * density
+        color = Color.WHITE
+    }
 
     private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -109,17 +116,26 @@ class RadarOrbitView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (liveAlpha <= 0.01f) return
 
         val cx = width * 0.5f
         val cy = height * 0.5f
         val maxRadius = min(width, height) * 0.48f
-        val baseRadius = 66f * density // Matches 132dp power orb radius
+        val baseRadius = 68f * density // Matches 136dp power orb radius
+
+        // Subtle static architectural rings when idle so the hero orb feels anchored
+        val idleStrength = (1f - liveAlpha).coerceIn(0f, 1f)
+        if (idleStrength > 0.01f) {
+            guidePaint.alpha = (20f * idleStrength).toInt()
+            canvas.drawCircle(cx, cy, baseRadius + 15f * density, guidePaint)
+            guidePaint.alpha = (10f * idleStrength).toInt()
+            canvas.drawCircle(cx, cy, baseRadius + 36f * density, guidePaint)
+        }
+
+        if (liveAlpha <= 0.01f) return
 
         // 3 staggered concentric sonar ripples
         for (i in 0 until 3) {
             val phase = (rippleCycle + i / 3f) % 1f
-            // Ease-out expansion
             val eased = 1f - (1f - phase) * (1f - phase)
             val radius = baseRadius + (maxRadius - baseRadius) * eased
             val alpha = ((1f - phase) * 0.55f * liveAlpha * 255f).toInt().coerceIn(0, 255)
@@ -129,7 +145,7 @@ class RadarOrbitView @JvmOverloads constructor(
 
         // Rotating orbital arc closely hugging the orb
         val orbitRadius = baseRadius + 9f * density
-        orbitPaint.alpha = (0.52f * liveAlpha * 255f).toInt().coerceIn(0, 255)
+        orbitPaint.alpha = (0.55f * liveAlpha * 255f).toInt().coerceIn(0, 255)
         canvas.save()
         canvas.rotate(orbitAngle, cx, cy)
         canvas.drawCircle(cx, cy, orbitRadius, orbitPaint)

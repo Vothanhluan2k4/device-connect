@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.hardware.usb.UsbAccessory
 import android.hardware.usb.UsbManager
 import android.media.projection.MediaProjectionManager
@@ -19,6 +20,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.animation.OvershootInterpolator
@@ -26,11 +28,14 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.deviceconnect.mirror.R
+import com.deviceconnect.mirror.capture.VideoCodecType
 import com.deviceconnect.mirror.control.MirrorAccessibilityService
 import com.deviceconnect.mirror.databinding.ActivityMainBinding
 import com.deviceconnect.mirror.databinding.BottomSheetOptionsBinding
@@ -91,8 +96,13 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+
+        applySafeAreaInsets(binding.contentContainer)
 
         usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
 
@@ -103,11 +113,12 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
 
-        setupTactilePress(binding.btnPowerOrb, 0.91f)
-        setupTactilePress(binding.cardAudio, 0.96f)
-        setupTactilePress(binding.cardControl, 0.96f)
+        setupTactilePress(binding.btnPowerOrb, 0.92f)
+        setupTactilePress(binding.cardAudio, 0.97f)
+        setupTactilePress(binding.cardControl, 0.97f)
 
-        binding.btnPowerOrb.setOnClickListener {
+        binding.btnPowerOrb.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
             if (MirrorForegroundService.uiState.value.running) {
                 val stopIntent = Intent(this, MirrorForegroundService::class.java)
                     .setAction(MirrorForegroundService.ACTION_STOP)
@@ -123,7 +134,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.cardAudio.setOnClickListener {
+        binding.cardAudio.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             if (MirrorForegroundService.uiState.value.running) {
                 Toast.makeText(this, "Dừng chiếu để thay đổi cài đặt âm thanh", Toast.LENGTH_SHORT)
                     .show()
@@ -133,15 +145,18 @@ class MainActivity : AppCompatActivity() {
             updateAudioTile(audioEnabledPref, false)
         }
 
-        binding.cardControl.setOnClickListener {
+        binding.cardControl.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
 
-        binding.btnOptions.setOnClickListener {
+        binding.btnOptions.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             showOptionsBottomSheet()
         }
 
-        binding.btnCopyIp.setOnClickListener {
+        binding.btnCopyIp.setOnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             copyCurrentIpWithMorph()
         }
 
@@ -179,6 +194,31 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    /**
+     * Preserves the view's base XML padding (24dp left/right, 14dp top, 24dp bottom)
+     * and adds system bar + display cutout insets cleanly on top.
+     */
+    private fun applySafeAreaInsets(target: View) {
+        val baseStart = target.paddingStart
+        val baseTop = target.paddingTop
+        val baseEnd = target.paddingEnd
+        val baseBottom = target.paddingBottom
+
+        ViewCompat.setOnApplyWindowInsetsListener(target) { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            view.setPaddingRelative(
+                baseStart + bars.left,
+                baseTop + bars.top,
+                baseEnd + bars.right,
+                baseBottom + bars.bottom,
+            )
+            insets
+        }
+        ViewCompat.requestApplyInsets(target)
+    }
+
     private fun renderState(state: MirrorUiState) {
         val isActive = state.running
         val isLive = state.running && state.clientConnected
@@ -188,26 +228,40 @@ class MainActivity : AppCompatActivity() {
         binding.radarOrbitView.setLive(isActive)
         lastLiveVisual = isActive
 
-        // 2. Power Orb visual morph
+        // 2. Power Orb visual morph + tinted emerald shadow when live
         if (isActive) {
             binding.btnPowerOrb.setBackgroundResource(R.drawable.bg_orb_live)
             val darkFg = ContextCompat.getColor(this, R.color.accent_emerald_dark)
             binding.powerIcon.setColorFilter(darkFg)
             binding.powerLabel.setTextColor(darkFg)
             binding.powerLabel.setText(R.string.action_stop_mirror)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                binding.btnPowerOrb.outlineAmbientShadowColor = Color.parseColor("#10B981")
+                binding.btnPowerOrb.outlineSpotShadowColor = Color.parseColor("#34D399")
+            }
         } else {
             binding.btnPowerOrb.setBackgroundResource(R.drawable.bg_orb_idle)
             val lightFg = ContextCompat.getColor(this, R.color.text_primary)
             binding.powerIcon.setColorFilter(lightFg)
             binding.powerLabel.setTextColor(lightFg)
             binding.powerLabel.setText(R.string.action_start_mirror)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                binding.btnPowerOrb.outlineAmbientShadowColor = Color.BLACK
+                binding.btnPowerOrb.outlineSpotShadowColor = Color.BLACK
+            }
         }
 
-        // 3. Soft emerald tint on cards while active
+        // 3. Soft emerald tint on cards & hairline divider while active
         val cardBg = if (isActive) R.drawable.bg_card_live else R.drawable.bg_card_idle
         binding.infoCard.setBackgroundResource(cardBg)
         binding.cardAudio.setBackgroundResource(cardBg)
         binding.cardControl.setBackgroundResource(cardBg)
+        binding.infoDivider.setBackgroundColor(
+            Color.parseColor(if (isActive) "#2634D399" else "#14FFFFFF"),
+        )
+        binding.addressLabel.setTextColor(
+            Color.parseColor(if (isActive) "#86EFAC" else "#64748B"),
+        )
 
         // 4. Header Pill & Main Status
         when {
@@ -242,16 +296,26 @@ class MainActivity : AppCompatActivity() {
         // 5. Stream spec + Address + Live Equalizer
         val dims = if (state.width > 0) "${state.width}×${state.height}" else "1080p"
         val activeAudio = if (isActive) state.audioEnabled else audioEnabledPref
-        val activeCodec = if (isActive) state.codec.wireName.uppercase() else if (useHevcPref) "H.265" else "H.264"
+        val activeCodec = if (isActive) {
+            if (state.codec == VideoCodecType.H265) "H.265" else "H.264"
+        } else {
+            if (useHevcPref) "H.265" else "H.264"
+        }
         binding.streamSpecLeft.text = "$dims · ${state.fps} FPS"
         binding.streamSpecRight.text = if (activeAudio) "$activeCodec · Âm thanh" else "$activeCodec · Tắt tiếng"
 
         updateAudioTile(activeAudio, isActive)
-        refreshNetworkAddress()
+        refreshNetworkAddress(isActive)
     }
 
     private fun updateAudioTile(enabled: Boolean, live: Boolean) {
         binding.equalizerView.setState(enabled, live)
+        binding.audioIconBox.setBackgroundResource(
+            if (enabled) R.drawable.bg_icon_badge_emerald else R.drawable.bg_icon_badge_neutral,
+        )
+        binding.audioStateText.setBackgroundResource(
+            if (enabled) R.drawable.bg_badge_chip_emerald else R.drawable.bg_badge_chip_neutral,
+        )
         binding.audioStateText.setText(if (enabled) R.string.state_on else R.string.state_off)
         binding.audioStateText.setTextColor(
             ContextCompat.getColor(
@@ -267,6 +331,12 @@ class MainActivity : AppCompatActivity() {
             this,
             if (enabled) R.color.accent_emerald_light else R.color.accent_amber,
         )
+        binding.controlIconBox.setBackgroundResource(
+            if (enabled) R.drawable.bg_icon_badge_emerald else R.drawable.bg_icon_badge_amber,
+        )
+        binding.controlStateText.setBackgroundResource(
+            if (enabled) R.drawable.bg_badge_chip_emerald else R.drawable.bg_badge_chip_amber,
+        )
         binding.controlStateText.setText(
             if (enabled) R.string.state_granted else R.string.state_grant_needed,
         )
@@ -274,15 +344,26 @@ class MainActivity : AppCompatActivity() {
         binding.controlIcon.setColorFilter(color)
     }
 
-    private fun refreshNetworkAddress() {
+    private fun refreshNetworkAddress(isActive: Boolean = MirrorForegroundService.uiState.value.running) {
         val ep = DiscoveryBeacon.findActiveEndpoints().firstOrNull()
         if (ep != null) {
             currentIpRaw = ep.ip
-            val tag = if (ep.isUsbTether) "USB" else "Wi-Fi"
-            binding.addressText.text = "${ep.ip} · $tag"
+            binding.addressText.text = ep.ip
+            binding.transportChip.visibility = View.VISIBLE
+            binding.transportChip.text = if (ep.isUsbTether) "USB" else "Wi-Fi"
+            binding.transportChip.setBackgroundResource(
+                if (isActive) R.drawable.bg_badge_chip_emerald else R.drawable.bg_badge_chip_neutral,
+            )
+            binding.transportChip.setTextColor(
+                ContextCompat.getColor(
+                    this,
+                    if (isActive) R.color.accent_emerald_light else R.color.text_secondary,
+                ),
+            )
         } else {
             currentIpRaw = ""
-            binding.addressText.text = "Cắm USB Tethering hoặc bật Wi-Fi"
+            binding.addressText.text = "Cắm USB hoặc bật Wi-Fi"
+            binding.transportChip.visibility = View.GONE
         }
     }
 
@@ -325,6 +406,18 @@ class MainActivity : AppCompatActivity() {
         val dialog = BottomSheetDialog(this, R.style.Theme_DeviceConnect_BottomSheet)
         val sheetBinding = BottomSheetOptionsBinding.inflate(layoutInflater)
         dialog.setContentView(sheetBinding.root)
+
+        val baseBottom = sheetBinding.sheetContainer.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(sheetBinding.sheetContainer) { view, insets ->
+            val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+            view.setPaddingRelative(
+                view.paddingStart,
+                view.paddingTop,
+                view.paddingEnd,
+                baseBottom + nav.bottom,
+            )
+            insets
+        }
 
         val running = MirrorForegroundService.uiState.value.running
         sheetBinding.sheetSwitchHevc.isChecked = useHevcPref
