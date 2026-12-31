@@ -3,8 +3,8 @@
 ## Phase 1: Foundation & Android Video Streaming MVP
 - [x] Task 1: Monorepo structure, Wire Protocol v1 spec, Android & Electron scaffolds
 - [x] Task 2: Android `MediaProjection` + `MirrorForegroundService` + `MediaCodec` H.264/H.265 encoder
-- [x] Task 3: Android Wire Protocol codec & TCP streaming server (`127.0.0.1:27183`)
-- [x] Task 4: Desktop ADB device manager (`adb devices -l`, `adb forward`, auto APK installer) & TCP demuxer
+- [x] Task 3: Android Wire Protocol codec, **Plug-and-Play USB Accessory (AOA — No USB Debugging)** transport (`UsbAccessoryTransport`), & optional ADB TCP server
+- [x] Task 4: Desktop **AOA USB host (`node-usb`)** with hotplug auto-detect + optional ADB manager & TCP/Bulk demuxer
 - [x] Task 5: Desktop WebCodecs `VideoDecoder` + GPU `<canvas>` low-latency renderer
 
 ### Checkpoint 1

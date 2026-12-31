@@ -2,7 +2,8 @@
 
 ## 1. Transport Layer
 
-- **Android (USB):** Desktop executes `adb forward tcp:<localPort> tcp:27183`, then opens a persistent TCP connection to `127.0.0.1:<localPort>`.
+- **Android Plug-and-Play (Default — No USB Debugging):** **Android Open Accessory (AOA v1/v2)**. Desktop sends standard AOA control transfers (`51` Get Protocol, `52` Send Strings `DeviceConnect`/`UsbMirror`, `53` Start Accessory Mode). Android re-enumerates (`VID 0x18D1 / PID 0x2D00..0x2D05`), prompts the user *"Open Device Connect?"*, and streams Wire Protocol v1 directly over USB Bulk IN/OUT endpoints (16 KiB aligned).
+- **Android ADB Fallback (Optional):** Desktop executes `adb forward tcp:<localPort> tcp:27183`, then opens a persistent TCP connection to `127.0.0.1:<localPort>`.
 - **iOS (USB — Phase 5):** Desktop connects via `usbmuxd` (`127.0.0.1:27015` on Windows / `/var/run/usbmuxd` on macOS & Linux).
 - **Byte Order:** All multi-byte integers are **Big-Endian (Network Byte Order)**.
 - **Latency Policy:** TCP sockets MUST set `TCP_NODELAY = true` to disable Nagle's algorithm.
