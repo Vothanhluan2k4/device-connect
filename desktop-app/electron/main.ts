@@ -34,12 +34,13 @@ const sessionManager = new SessionManager(
 );
 
 function resolveAppIconPath(): string | undefined {
+  const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
   const candidates = [
-    path.join(__dirname, '..', '..', 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
+    path.join(process.resourcesPath ?? '', iconFile),
+    path.join(__dirname, '..', '..', 'build', iconFile),
     path.join(__dirname, '..', '..', 'dist', 'icon.png'),
-    path.join(process.resourcesPath ?? '', 'icon.ico'),
   ];
-  return candidates.find((p) => fs.existsSync(p));
+  return candidates.find((p) => p && fs.existsSync(p));
 }
 
 function createWindow(): void {

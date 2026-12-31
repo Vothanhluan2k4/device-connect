@@ -2,10 +2,37 @@ import { ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+/**
+ * Converts an Electron ASAR path (`.../app.asar/...`) to its unpacked executable location
+ * (`.../app.asar.unpacked/...`) so child_process.spawn can run bundled binaries.
+ */
+export function toAsarUnpackedPath(filePath: string): string {
+  return filePath.replace(/app\.asar([\\/])/i, 'app.asar.unpacked$1');
+}
+
+function resolveBundledFfmpeg(): string | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rawPath: unknown = require('ffmpeg-static');
+    if (typeof rawPath === 'string' && rawPath.length > 0) {
+      const unpacked = toAsarUnpackedPath(rawPath);
+      if (fs.existsSync(unpacked)) return unpacked;
+      if (fs.existsSync(rawPath)) return rawPath;
+    }
+  } catch {
+    // Optional dependency fallback
+  }
+  return null;
+}
+
 export function resolveFfmpegPath(): string | null {
+  const bundled = resolveBundledFfmpeg();
+  if (bundled) return bundled;
+
   const exe = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
   const pathEnv = process.env.PATH ?? '';
   for (const dir of pathEnv.split(path.delimiter)) {
+    if (!dir) continue;
     const candidate = path.join(dir, exe);
     if (fs.existsSync(candidate)) return candidate;
   }
@@ -40,7 +67,7 @@ export class Mp4Recorder {
     }
     const ffmpeg = resolveFfmpegPath();
     if (!ffmpeg) {
-      throw new Error('FFmpeg not found in PATH. Install FFmpeg to enable MP4 recording.');
+      throw new Error('Không tìm thấy FFmpeg để quay video MP4.');
     }
 
     fs.mkdirSync(path.dirname(outputFilePath), { recursive: true });

@@ -30,3 +30,9 @@
 - [ ] Task 14b: iOS QuickTime USB H.264/Audio demuxer (requires physical iPhone USB capture validation)
 - [x] Task 15a: iOS Bluetooth HID control guidance & architecture hooks
 - [ ] Task 15b: OS-native BLE HID Peripheral drivers (WinRT / CoreBluetooth / BlueZ — requires physical iPhone pairing tests)
+
+## Phase 6: Standalone Packaging & GitHub Releases
+- [x] Bundle `ffmpeg-static` with `asarUnpack` (zero external FFmpeg/Node/npm required for end users)
+- [x] Configure `electron-builder.yml` for Windows `Setup.exe` (NSIS) + `Portable.exe`, macOS `.dmg`, Linux `.AppImage`/`.deb`
+- [x] Configure Android Release R8/ProGuard shrinking (`device-connect.apk` ~2.6 MB) + optional GitHub Secrets signing
+- [x] Add automated GitHub Actions `.github/workflows/release.yml` publishing all installers on `v*.*.*` tags

@@ -1,33 +1,61 @@
 appId: com.deviceconnect.desktop
 productName: Device Connect
+compression: normal
 directories:
   output: release
+  buildResources: build
 files:
   - dist/**/*
   - dist-electron/**/*
   - package.json
+asar: true
+asarUnpack:
+  - "**/node_modules/ffmpeg-static/**"
+  - "**/node_modules/usb/**"
+  - "**/node_modules/@node-usb/**"
 extraResources:
   - from: resources
     to: resources
     filter:
       - "**/*"
+  - from: build/icon.ico
+    to: icon.ico
+  - from: build/icon.png
+    to: icon.png
 win:
   icon: build/icon.ico
   target:
-    - nsis
-    - portable
-  artifactName: "${productName}-${version}-${arch}.${ext}"
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Device Connect
+  artifactName: "Device-Connect-Setup-${version}-${arch}.${ext}"
+portable:
+  artifactName: "Device-Connect-Portable-${version}-${arch}.${ext}"
 mac:
   icon: build/icon.png
   category: public.app-category.utilities
   target:
     - dmg
     - zip
-  artifactName: "${productName}-${version}-${arch}.${ext}"
+  artifactName: "Device-Connect-${version}-${arch}.${ext}"
 linux:
   icon: build/icon.png
   category: Utility
   target:
     - AppImage
     - deb
-  artifactName: "${productName}-${version}-${arch}.${ext}"
+  artifactName: "Device-Connect-${version}-${arch}.${ext}"
+publish:
+  provider: github
+  owner: Vothanhluan2k4
+  repo: device-connect
