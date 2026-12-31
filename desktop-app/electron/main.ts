@@ -2,28 +2,34 @@ import { app, BrowserWindow, clipboard, ipcMain } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ControlMode, EnvironmentDiagnostics } from '../shared/protocol';
+import { ControlMode, DiscoveredDevice, EnvironmentDiagnostics } from '../shared/protocol';
 import { AdbManager } from './adb/adbManager';
 import { UsbmuxClient, getIosControlGuidance } from './ios/usbmuxClient';
 import { resolveFfmpegPath } from './recorder/mp4Recorder';
 import { SessionManager } from './transport/sessionManager';
+import { AoaManager } from './usb/aoaManager';
 
 let mainWindow: BrowserWindow | null = null;
 const adbManager = new AdbManager();
+const aoaManager = new AoaManager();
 const usbmuxClient = new UsbmuxClient();
 
 let lastRemoteClipboardText: string | null = null;
 
-const sessionManager = new SessionManager(adbManager, {
-  onRemoteClipboard: (text: string) => {
-    lastRemoteClipboardText = text;
-    clipboard.writeText(text);
-    mainWindow?.webContents.send('clipboard:remote', text);
+const sessionManager = new SessionManager(
+  adbManager,
+  {
+    onRemoteClipboard: (text: string) => {
+      lastRemoteClipboardText = text;
+      clipboard.writeText(text);
+      mainWindow?.webContents.send('clipboard:remote', text);
+    },
+    onSessionClosed: (sessionId: string, reason: string) => {
+      mainWindow?.webContents.send('session:closed', { sessionId, reason });
+    },
   },
-  onSessionClosed: (sessionId: string, reason: string) => {
-    mainWindow?.webContents.send('session:closed', { sessionId, reason });
-  },
-});
+  aoaManager,
+);
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -55,12 +61,18 @@ function createWindow(): void {
 }
 
 function registerIpcHandlers(): void {
+  aoaManager.watchHotplug(() => {
+    mainWindow?.webContents.send('devices:changed');
+  });
+
   ipcMain.handle('diagnostics:get', async (): Promise<EnvironmentDiagnostics> => {
-    const [adbVersion, usbmuxAvailable] = await Promise.all([
+    const [usbAoaAvailable, adbVersion, usbmuxAvailable] = await Promise.all([
+      aoaManager.isAvailable(),
       adbManager.getVersion(),
       usbmuxClient.isAvailable(),
     ]);
     return {
+      usbAoaAvailable,
       adbPath: adbManager.resolveAdbPath(),
       adbVersion,
       ffmpegPath: resolveFfmpegPath(),
@@ -70,12 +82,14 @@ function registerIpcHandlers(): void {
     };
   });
 
-  ipcMain.handle('devices:list', async () => {
-    const [androidDevices, iosDevices] = await Promise.all([
+  ipcMain.handle('devices:list', async (): Promise<DiscoveredDevice[]> => {
+    const [aoaDevices, adbDevices, iosDevices] = await Promise.all([
+      aoaManager.listDevices(),
       adbManager.listDevices(),
       usbmuxClient.listDevices(),
     ]);
-    return [...androidDevices, ...iosDevices];
+    // Primary plug-and-play USB (AOA, no USB Debugging) listed first, followed by iOS & optional ADB
+    return [...aoaDevices, ...iosDevices, ...adbDevices];
   });
 
   ipcMain.handle('android:installApk', async (_evt, serial: string) => {
@@ -90,7 +104,15 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(
     'session:connect',
-    async (_evt, deviceId: string, controlMode: ControlMode) => {
+    async (
+      _evt,
+      deviceId: string,
+      transport: 'aoa-usb' | 'adb-usb' | 'usbmux-usb',
+      controlMode: ControlMode,
+    ) => {
+      if (transport === 'aoa-usb') {
+        return sessionManager.connectAndroidAoa(deviceId);
+      }
       return sessionManager.connectAndroid(deviceId, controlMode);
     },
   );

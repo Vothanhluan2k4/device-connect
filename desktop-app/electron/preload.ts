@@ -6,7 +6,11 @@ export interface DeviceConnectBridge {
   listDevices(): Promise<DiscoveredDevice[]>;
   installAndroidApk(serial: string): Promise<{ ok: boolean; output: string }>;
   launchAndroidApp(serial: string): Promise<{ ok: boolean }>;
-  connectSession(deviceId: string, controlMode: ControlMode): Promise<SessionInfo>;
+  connectSession(
+    deviceId: string,
+    transport: 'aoa-usb' | 'adb-usb' | 'usbmux-usb',
+    controlMode: ControlMode,
+  ): Promise<SessionInfo>;
   disconnectSession(sessionId: string): Promise<{ ok: boolean }>;
   setControlMode(sessionId: string, mode: ControlMode): Promise<SessionInfo | null>;
   startRecording(sessionId: string): Promise<{ path: string }>;
@@ -19,6 +23,7 @@ export interface DeviceConnectBridge {
     requiresAssistiveTouch: boolean;
     instructions: string[];
   }>;
+  onDevicesChanged(cb: () => void): () => void;
   onSessionClosed(cb: (payload: { sessionId: string; reason: string }) => void): () => void;
   onRemoteClipboard(cb: (text: string) => void): () => void;
 }
@@ -28,8 +33,8 @@ const api: DeviceConnectBridge = {
   listDevices: () => ipcRenderer.invoke('devices:list'),
   installAndroidApk: (serial) => ipcRenderer.invoke('android:installApk', serial),
   launchAndroidApp: (serial) => ipcRenderer.invoke('android:launchApp', serial),
-  connectSession: (deviceId, controlMode) =>
-    ipcRenderer.invoke('session:connect', deviceId, controlMode),
+  connectSession: (deviceId, transport, controlMode) =>
+    ipcRenderer.invoke('session:connect', deviceId, transport, controlMode),
   disconnectSession: (sessionId) => ipcRenderer.invoke('session:disconnect', sessionId),
   setControlMode: (sessionId, mode) => ipcRenderer.invoke('session:setControlMode', sessionId, mode),
   startRecording: (sessionId) => ipcRenderer.invoke('recording:start', sessionId),
@@ -38,6 +43,11 @@ const api: DeviceConnectBridge = {
   readClipboard: () => ipcRenderer.invoke('clipboard:read'),
   writeClipboard: (text) => ipcRenderer.invoke('clipboard:write', text),
   getIosGuidance: () => ipcRenderer.invoke('ios:guidance'),
+  onDevicesChanged: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on('devices:changed', listener);
+    return () => ipcRenderer.removeListener('devices:changed', listener);
+  },
   onSessionClosed: (cb) => {
     const listener = (_evt: Electron.IpcRendererEvent, payload: { sessionId: string; reason: string }) =>
       cb(payload);

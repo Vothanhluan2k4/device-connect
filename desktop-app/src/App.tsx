@@ -43,7 +43,7 @@ export function App() {
   const [diagnostics, setDiagnostics] = useState<EnvironmentDiagnostics | null>(null);
   const [iosInstructions, setIosInstructions] = useState<string[]>([]);
   const [activeSession, setActiveSession] = useState<SessionInfo | null>(null);
-  const [controlMode, setControlMode] = useState<ControlMode>('adb-hybrid');
+  const [controlMode, setControlMode] = useState<ControlMode>('apk-accessibility');
   const [streamSettings, setStreamSettings] = useState<StreamSettings>(DEFAULT_STREAM_SETTINGS);
   const [busyDeviceId, setBusyDeviceId] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
@@ -96,6 +96,9 @@ export function App() {
     refreshDevices();
 
     const timer = window.setInterval(refreshDevices, 2500);
+    const unsubHotplug = window.deviceConnect.onDevicesChanged(() => {
+      refreshDevices();
+    });
     const unsubClosed = window.deviceConnect.onSessionClosed(({ sessionId, reason }) => {
       setActiveSession((prev) => {
         if (prev?.sessionId === sessionId) {
@@ -113,6 +116,7 @@ export function App() {
 
     return () => {
       window.clearInterval(timer);
+      unsubHotplug();
       unsubClosed();
       unsubClip();
     };
@@ -121,9 +125,20 @@ export function App() {
   const handleConnect = async (device: DiscoveredDevice) => {
     setBusyDeviceId(device.id);
     try {
-      const session = await window.deviceConnect.connectSession(device.id, controlMode);
+      const effectiveControlMode: ControlMode =
+        device.transport === 'aoa-usb' ? 'apk-accessibility' : controlMode;
+      const session = await window.deviceConnect.connectSession(
+        device.id,
+        device.transport,
+        effectiveControlMode,
+      );
       setActiveSession(session);
-      notify(`Connected to ${device.name} on USB port ${session.localPort}`);
+      setControlMode(session.controlMode);
+      notify(
+        session.transport === 'aoa-usb'
+          ? `Connected to ${device.name} over USB cable (No USB Debugging)`
+          : `Connected to ${device.name} on ADB port ${session.localPort}`,
+      );
     } catch (err) {
       notify((err as Error).message, true);
     } finally {
@@ -256,10 +271,11 @@ export function App() {
               aria-label="Reverse control mode"
               className="select-input"
               value={controlMode}
+              disabled={activeSession?.transport === 'aoa-usb'}
               onChange={(e) => handleControlModeChange(e.target.value as ControlMode)}
             >
-              <option value="adb-hybrid">Control: ADB Hybrid (USB)</option>
-              <option value="apk-accessibility">Control: APK Accessibility</option>
+              <option value="apk-accessibility">Control: USB App (No Debugging)</option>
+              <option value="adb-hybrid">Control: ADB Hybrid (Optional)</option>
             </select>
 
             <div className="audio-control">
@@ -319,31 +335,31 @@ export function App() {
             />
           ) : (
             <div className="empty-stage">
-              <h2>Connect a Mobile Device via USB</h2>
+              <h2>Plug In Any USB Cable — No USB Debugging Required</h2>
               <p>
-                Zero-root hardware H.264/H.265 video mirroring, Opus system audio, and mouse &amp;
-                keyboard control straight over USB.
+                Hardware H.264/H.265 screen mirroring, Opus system audio, and mouse &amp; keyboard
+                control using Android Open Accessory (AOA) over a normal charging/data cable.
               </p>
               <ol className="step-list">
                 <li>
                   <span className="step-num">1</span>
                   <div>
-                    <strong>Plug in your USB cable</strong> and enable <em>USB Debugging</em> on
-                    Android (or tap <em>Trust</em> on iPhone).
+                    <strong>Plug your phone into the laptop</strong> with a regular USB cable (no
+                    Developer Options or USB Debugging needed).
                   </div>
                 </li>
                 <li>
                   <span className="step-num">2</span>
                   <div>
-                    Click <strong>Install APK</strong> / <strong>Launch</strong> in the left
-                    sidebar, then tap <strong>Start USB Mirror</strong> on the phone.
+                    Click <strong>Mirror via USB</strong> in the left sidebar. Your phone will
+                    automatically prompt <em>&quot;Open Device Connect?&quot;</em>.
                   </div>
                 </li>
                 <li>
                   <span className="step-num">3</span>
                   <div>
-                    Click <strong>Mirror</strong> to open the 60 FPS GPU canvas with full mouse,
-                    scroll, keyboard, and clipboard control.
+                    Tap <strong>OK</strong> and approve screen sharing on your phone — 60 FPS video,
+                    audio, and remote control start immediately.
                   </div>
                 </li>
               </ol>

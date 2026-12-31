@@ -92,14 +92,16 @@ export interface DiscoveredDevice {
   name: string;
   model: string;
   state: 'ready' | 'unauthorized' | 'offline' | 'unpaired';
-  transport: 'adb-usb' | 'usbmux-usb';
+  transport: 'aoa-usb' | 'adb-usb' | 'usbmux-usb';
   apkInstalled?: boolean;
+  aoaActive?: boolean;
 }
 
 export interface SessionInfo {
   sessionId: string;
   deviceId: string;
   platform: 'android' | 'ios';
+  transport: 'aoa-usb' | 'adb-usb' | 'usbmux-usb';
   wsUrl: string;
   localPort: number;
   controlMode: ControlMode;
@@ -107,6 +109,7 @@ export interface SessionInfo {
 }
 
 export interface EnvironmentDiagnostics {
+  usbAoaAvailable: boolean;
   adbPath: string | null;
   adbVersion: string | null;
   ffmpegPath: string | null;

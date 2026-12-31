@@ -16,16 +16,18 @@ import {
 import { AdbManager } from '../adb/adbManager';
 import { AdbInputBridge } from '../adb/adbInputBridge';
 import { Mp4Recorder } from '../recorder/mp4Recorder';
+import { AoaManager, ByteStreamTransport } from '../usb/aoaManager';
 
 interface ActiveSession {
   sessionId: string;
   deviceId: string;
   platform: 'android' | 'ios';
+  transportKind: 'aoa-usb' | 'adb-usb' | 'usbmux-usb';
   localPort: number;
   controlMode: ControlMode;
-  socket: net.Socket;
+  stream: ByteStreamTransport;
   decoder: PacketStreamDecoder;
-  inputBridge: AdbInputBridge;
+  inputBridge: AdbInputBridge | null;
   recorder: Mp4Recorder;
   wsClients: Set<WebSocket>;
   lastHelloRaw: Uint8Array | null;
@@ -42,6 +44,30 @@ export interface SessionCallbacks {
   onSessionClosed: (sessionId: string, reason: string) => void;
 }
 
+function wrapTcpSocket(socket: net.Socket): ByteStreamTransport {
+  return {
+    onData(cb) {
+      socket.on('data', (chunk: Buffer) => {
+        cb(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+      });
+    },
+    onError(cb) {
+      socket.on('error', cb);
+    },
+    onClose(cb) {
+      socket.on('close', cb);
+    },
+    write(bytes: Uint8Array) {
+      if (!socket.destroyed) {
+        socket.write(Buffer.from(bytes));
+      }
+    },
+    close() {
+      socket.destroy();
+    },
+  };
+}
+
 export class SessionManager {
   private readonly sessions = new Map<string, ActiveSession>();
   private wss: WebSocketServer | null = null;
@@ -51,6 +77,7 @@ export class SessionManager {
   constructor(
     private readonly adb: AdbManager,
     private readonly callbacks: SessionCallbacks,
+    private readonly aoa: AoaManager = new AoaManager(),
   ) {}
 
   async startHub(): Promise<number> {
@@ -76,12 +103,10 @@ export class SessionManager {
 
         session.wsClients.add(ws);
 
-        // Immediately hydrate newly attached viewport with HELLO + SPS/PPS + Audio Config
         if (session.lastHelloRaw) ws.send(session.lastHelloRaw);
         if (session.lastVideoConfigRaw) ws.send(session.lastVideoConfigRaw);
         if (session.lastAudioConfigRaw) ws.send(session.lastAudioConfigRaw);
 
-        // Ask Android encoder for an instant IDR keyframe
         this.writeToDevice(session, {
           type: PacketType.REQUEST_KEYFRAME,
           flags: PacketFlags.NONE,
@@ -104,13 +129,41 @@ export class SessionManager {
     });
   }
 
+  /**
+   * Primary plug-and-play connection via Android Open Accessory (AOA).
+   * Works over a standard USB charging/data cable WITHOUT USB Debugging.
+   */
+  async connectAndroidAoa(deviceId: string): Promise<SessionInfo> {
+    await this.startHub();
+
+    for (const existing of this.sessions.values()) {
+      if (existing.deviceId === deviceId && !existing.closed) {
+        return this.toSessionInfo(existing);
+      }
+    }
+
+    const stream = await this.aoa.openAoaStream(deviceId);
+    const session = this.registerSession({
+      deviceId,
+      platform: 'android',
+      transportKind: 'aoa-usb',
+      localPort: 0,
+      controlMode: 'apk-accessibility',
+      stream,
+      inputBridge: null,
+    });
+    return this.toSessionInfo(session);
+  }
+
+  /**
+   * Optional ADB TCP-forwarded connection (when USB Debugging is enabled).
+   */
   async connectAndroid(
     serial: string,
     controlMode: ControlMode = 'adb-hybrid',
   ): Promise<SessionInfo> {
     await this.startHub();
 
-    // Reuse existing session if already connected to the same device
     for (const existing of this.sessions.values()) {
       if (existing.deviceId === serial && !existing.closed) {
         return this.toSessionInfo(existing);
@@ -133,22 +186,45 @@ export class SessionManager {
 
     socket.setNoDelay(true);
 
-    const sessionId = crypto.randomUUID();
     const inputBridge = new AdbInputBridge(this.adb, serial);
     const displaySize = await this.adb.getDeviceDisplaySize(serial);
     if (displaySize) {
       inputBridge.updateScreenSize(displaySize.width, displaySize.height);
     }
 
-    const session: ActiveSession = {
-      sessionId,
+    const session = this.registerSession({
       deviceId: serial,
       platform: 'android',
+      transportKind: 'adb-usb',
       localPort,
       controlMode,
-      socket,
-      decoder: new PacketStreamDecoder(),
+      stream: wrapTcpSocket(socket),
       inputBridge,
+    });
+
+    return this.toSessionInfo(session);
+  }
+
+  private registerSession(opts: {
+    deviceId: string;
+    platform: 'android' | 'ios';
+    transportKind: 'aoa-usb' | 'adb-usb' | 'usbmux-usb';
+    localPort: number;
+    controlMode: ControlMode;
+    stream: ByteStreamTransport;
+    inputBridge: AdbInputBridge | null;
+  }): ActiveSession {
+    const sessionId = crypto.randomUUID();
+    const session: ActiveSession = {
+      sessionId,
+      deviceId: opts.deviceId,
+      platform: opts.platform,
+      transportKind: opts.transportKind,
+      localPort: opts.localPort,
+      controlMode: opts.controlMode,
+      stream: opts.stream,
+      decoder: new PacketStreamDecoder(),
+      inputBridge: opts.inputBridge,
       recorder: new Mp4Recorder(),
       wsClients: new Set(),
       lastHelloRaw: null,
@@ -162,11 +238,9 @@ export class SessionManager {
 
     this.sessions.set(sessionId, session);
 
-    socket.on('data', (chunk: Buffer) => {
+    opts.stream.onData((chunk) => {
       try {
-        const packets = session.decoder.push(
-          new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength),
-        );
+        const packets = session.decoder.push(chunk);
         for (const pkt of packets) {
           this.handleDevicePacket(session, pkt);
         }
@@ -175,23 +249,28 @@ export class SessionManager {
       }
     });
 
-    socket.on('error', (err) => {
-      this.disconnect(sessionId, `USB socket error: ${err.message}`).catch(() => {});
+    opts.stream.onError((err) => {
+      this.disconnect(sessionId, `USB transport error: ${err.message}`).catch(() => {});
     });
 
-    socket.on('close', () => {
+    opts.stream.onClose(() => {
       if (!session.closed) {
         this.disconnect(sessionId, 'Device disconnected').catch(() => {});
       }
     });
 
-    return this.toSessionInfo(session);
+    return session;
   }
 
   setControlMode(sessionId: string, mode: ControlMode): SessionInfo | null {
     const session = this.sessions.get(sessionId);
     if (!session) return null;
-    session.controlMode = mode;
+    if (session.transportKind === 'aoa-usb' && mode === 'adb-hybrid') {
+      // AOA does not use ADB; stay on pure-APK control over USB Bulk
+      session.controlMode = 'apk-accessibility';
+    } else {
+      session.controlMode = mode;
+    }
     return this.toSessionInfo(session);
   }
 
@@ -228,7 +307,7 @@ export class SessionManager {
     this.sessions.delete(sessionId);
 
     await session.recorder.stop().catch(() => null);
-    session.socket.destroy();
+    session.stream.close();
 
     for (const ws of session.wsClients) {
       try {
@@ -239,7 +318,7 @@ export class SessionManager {
     }
     session.wsClients.clear();
 
-    if (session.platform === 'android') {
+    if (session.transportKind === 'adb-usb') {
       await this.adb.removeForward(session.deviceId, session.localPort);
     }
     this.callbacks.onSessionClosed(sessionId, reason);
@@ -263,7 +342,7 @@ export class SessionManager {
         try {
           const hello = JSON.parse(Buffer.from(pkt.payload).toString('utf8')) as DeviceHelloPayload;
           if (hello.videoWidth > 0 && hello.videoHeight > 0) {
-            session.inputBridge.updateScreenSize(hello.videoWidth, hello.videoHeight);
+            session.inputBridge?.updateScreenSize(hello.videoWidth, hello.videoHeight);
           }
           if (hello.codec === 'h265' || hello.codec === 'h264') {
             session.codec = hello.codec;
@@ -299,7 +378,6 @@ export class SessionManager {
 
     for (const ws of session.wsClients) {
       if (ws.readyState === WebSocket.OPEN) {
-        // Avoid piling up stale video frames if renderer is temporarily paused
         if (pkt.type === PacketType.VIDEO_FRAME && ws.bufferedAmount > 2 * 1024 * 1024) {
           continue;
         }
@@ -336,7 +414,12 @@ export class SessionManager {
       pkt.type === PacketType.CONTROL_TEXT ||
       pkt.type === PacketType.CONTROL_SYSTEM;
 
-    if (isControl && session.platform === 'android' && session.controlMode === 'adb-hybrid') {
+    if (
+      isControl &&
+      session.inputBridge &&
+      session.transportKind === 'adb-usb' &&
+      session.controlMode === 'adb-hybrid'
+    ) {
       switch (pkt.type) {
         case PacketType.CONTROL_TOUCH:
           session.inputBridge.handleTouch(pkt.payload);
@@ -357,7 +440,6 @@ export class SessionManager {
           if (/^[\x20-\x7E]+$/.test(text)) {
             session.inputBridge.handleText(text);
           } else {
-            // Non-ASCII (e.g., Vietnamese): sync to Android clipboard and send Ctrl+V / paste
             this.writeToDevice(session, {
               type: PacketType.CLIPBOARD_SYNC,
               flags: PacketFlags.NONE,
@@ -365,7 +447,7 @@ export class SessionManager {
               payload: pkt.payload,
             });
             session.inputBridge.handleKey(
-              new Uint8Array([0, 0, 0, 0, 0, 279, 0, 0, 0, 0]), // KEYCODE_PASTE = 279
+              new Uint8Array([0, 0, 0, 0, 0, 279, 0, 0, 0, 0]),
             );
           }
           return;
@@ -377,11 +459,11 @@ export class SessionManager {
   }
 
   private writeToDevice(session: ActiveSession, pkt: WirePacket): void {
-    if (session.closed || session.socket.destroyed) return;
+    if (session.closed) return;
     try {
-      session.socket.write(Buffer.from(encodePacket(pkt)));
+      session.stream.write(encodePacket(pkt));
     } catch {
-      // ignore transient write errors; close handler cleans up
+      // ignore transient write error
     }
   }
 
@@ -433,6 +515,7 @@ export class SessionManager {
       sessionId: session.sessionId,
       deviceId: session.deviceId,
       platform: session.platform,
+      transport: session.transportKind,
       wsUrl: `ws://127.0.0.1:${this.wsPort}/?sessionId=${encodeURIComponent(session.sessionId)}`,
       localPort: session.localPort,
       controlMode: session.controlMode,

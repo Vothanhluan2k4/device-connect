@@ -30,7 +30,7 @@ export function DeviceSidebar({
     <aside className="sidebar" aria-label="USB Device Manager">
       <div className="sidebar-header">
         <div className="brand-mark">
-          <span className="brand-eyebrow">USB MIRROR</span>
+          <span className="brand-eyebrow">PLUG &amp; MIRROR</span>
           <h1 className="brand-title">Device Connect</h1>
         </div>
         <button
@@ -54,7 +54,7 @@ export function DeviceSidebar({
           <div className="device-card" role="status">
             <div className="device-name">No USB devices detected</div>
             <div className="device-meta">
-              Plug in an Android (USB Debugging ON) or iPhone (Trust this computer) cable.
+              Just plug in your Android or iPhone USB charging/data cable — no USB Debugging needed.
             </div>
           </div>
         ) : (
@@ -70,9 +70,16 @@ export function DeviceSidebar({
                     ? 'warn'
                     : 'offline';
 
+            const transportBadge =
+              dev.transport === 'aoa-usb'
+                ? 'USB CABLE (NO DEBUG)'
+                : dev.transport === 'adb-usb'
+                  ? 'ADB (OPTIONAL)'
+                  : 'iOS USB';
+
             return (
               <div
-                key={`${dev.platform}-${dev.id}`}
+                key={`${dev.transport}-${dev.id}`}
                 role="listitem"
                 className={`device-card ${isConnected ? 'active' : ''}`}
               >
@@ -83,14 +90,40 @@ export function DeviceSidebar({
                       {dev.name}
                     </div>
                     <div className="device-meta">
-                      {dev.platform.toUpperCase()} • {dev.id.slice(0, 14)}
+                      {transportBadge} • {dev.model}
                     </div>
                   </div>
                   <span className={`status-pill ${pillClass}`}>{dev.state}</span>
                 </div>
 
                 <div className="device-actions">
-                  {dev.platform === 'android' && dev.state === 'ready' && (
+                  {dev.transport === 'aoa-usb' && (
+                    <>
+                      {isConnected ? (
+                        <button
+                          type="button"
+                          className="btn btn-danger"
+                          disabled={isBusy}
+                          onClick={onDisconnect}
+                        >
+                          <Unplug size={12} />
+                          Disconnect
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          disabled={isBusy}
+                          onClick={() => onConnect(dev)}
+                        >
+                          <Plug size={12} />
+                          {isBusy ? 'Prompting phone…' : 'Mirror via USB'}
+                        </button>
+                      )}
+                    </>
+                  )}
+
+                  {dev.transport === 'adb-usb' && dev.state === 'ready' && (
                     <>
                       {dev.apkInstalled === false && (
                         <button
@@ -128,19 +161,21 @@ export function DeviceSidebar({
                       ) : (
                         <button
                           type="button"
-                          className="btn btn-primary"
+                          className="btn"
                           disabled={isBusy}
                           onClick={() => onConnect(dev)}
                         >
                           <Plug size={12} />
-                          {isBusy ? 'Connecting…' : 'Mirror'}
+                          {isBusy ? 'Connecting…' : 'Mirror (ADB)'}
                         </button>
                       )}
                     </>
                   )}
 
-                  {dev.platform === 'android' && dev.state === 'unauthorized' && (
-                    <div className="device-meta">Tap &quot;Allow USB debugging&quot; on phone</div>
+                  {dev.transport === 'adb-usb' && dev.state === 'unauthorized' && (
+                    <div className="device-meta">
+                      Use the &quot;USB CABLE (NO DEBUG)&quot; entry above, or tap Allow USB debugging.
+                    </div>
                   )}
 
                   {dev.platform === 'ios' && (
@@ -162,16 +197,16 @@ export function DeviceSidebar({
       <div className="sidebar-footer">
         <div className="diag-grid">
           <div className="diag-item">
-            <span className={`dot ${diagnostics?.adbPath ? 'ok' : 'missing'}`} />
-            <span>ADB</span>
+            <span className={`dot ${diagnostics?.usbAoaAvailable ? 'ok' : 'missing'}`} />
+            <span>USB AOA</span>
           </div>
           <div className="diag-item">
             <span className={`dot ${diagnostics?.ffmpegPath ? 'ok' : 'missing'}`} />
             <span>FFmpeg</span>
           </div>
           <div className="diag-item">
-            <span className={`dot ${diagnostics?.bundledApkPath ? 'ok' : 'missing'}`} />
-            <span>APK Ready</span>
+            <span className={`dot ${diagnostics?.adbPath ? 'ok' : 'missing'}`} />
+            <span>ADB Opt.</span>
           </div>
           <div className="diag-item">
             <span className={`dot ${diagnostics?.usbmuxAvailable ? 'ok' : 'missing'}`} />
