@@ -44,15 +44,19 @@ export class VideoStreamDecoder {
 
     const decoder = new VideoDecoder({
       output: (frame: VideoFrame) => {
+        const dimsChanged =
+          frame.displayWidth !== this.lastWidth || frame.displayHeight !== this.lastHeight;
         this.lastWidth = frame.displayWidth;
         this.lastHeight = frame.displayHeight;
         this.frameCountWindow++;
 
         const now = performance.now();
-        if (now - this.lastFpsTick >= 500) {
-          this.currentFps = Math.round((this.frameCountWindow * 1000) / (now - this.lastFpsTick));
-          this.frameCountWindow = 0;
-          this.lastFpsTick = now;
+        if (dimsChanged || now - this.lastFpsTick >= 500) {
+          if (now - this.lastFpsTick >= 500) {
+            this.currentFps = Math.round((this.frameCountWindow * 1000) / (now - this.lastFpsTick));
+            this.frameCountWindow = 0;
+            this.lastFpsTick = now;
+          }
           this.emitStats();
         }
 

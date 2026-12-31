@@ -178,13 +178,16 @@
 .stage-column {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  height: 100vh;
   min-width: 0;
+  min-height: 0;
+  overflow: hidden;
   background: var(--bg-canvas);
 }
 
 .topbar {
   height: 52px;
+  flex-shrink: 0;
   padding: 0 16px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-surface);
@@ -244,24 +247,37 @@
 
 /* Viewport */
 .viewport-stage {
-  flex: 1;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  padding: 16px;
+  padding: 12px;
   background: radial-gradient(circle at 50% 45%, #141922 0%, #0b0d10 75%);
 }
 
+.viewport-frame {
+  position: absolute;
+  inset: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
 .mirror-canvas {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
+  max-width: 100%;
+  max-height: 100%;
   display: block;
   cursor: crosshair;
   user-select: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: #000;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
 }
 
 .empty-stage {
@@ -320,6 +336,7 @@
 /* Bottom control dock */
 .dock {
   height: 54px;
+  flex-shrink: 0;
   padding: 0 16px;
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-surface);

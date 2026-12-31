@@ -1,7 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { domCodeToAndroidKeyCode, mapClientPointToNormalized } from './coordinateMapper';
+import {
+  computeFittedViewportSize,
+  domCodeToAndroidKeyCode,
+  mapClientPointToNormalized,
+} from './coordinateMapper';
 
 describe('coordinateMapper', () => {
+  it('fits both portrait and landscape frames cleanly inside laptop stage without cropping', () => {
+    // Portrait phone (496x1088) inside wide laptop viewport (916x690)
+    const portrait = computeFittedViewportSize(916, 690, 496, 1088);
+    expect(portrait.height).toBeLessThanOrEqual(690);
+    expect(portrait.width).toBeLessThanOrEqual(916);
+    expect(portrait.height).toBe(690);
+    expect(portrait.width).toBe(314);
+
+    // Landscape phone (1088x496) inside same viewport (916x690)
+    const landscape = computeFittedViewportSize(916, 690, 1088, 496);
+    expect(landscape.width).toBe(916);
+    expect(landscape.height).toBeLessThanOrEqual(690);
+    expect(landscape.height).toBe(417);
+  });
   it('accounts for pillarbox margins when rendering portrait phone in wide laptop window', () => {
     // Container 1000x1000, video 500x1000 -> rendered rect is 500x1000 centered at x=[250..750]
     const rect = { left: 0, top: 0, width: 1000, height: 1000 };

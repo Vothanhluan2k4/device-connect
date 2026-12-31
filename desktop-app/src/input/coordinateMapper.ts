@@ -12,6 +12,26 @@ export interface NormalizedPoint {
 }
 
 /**
+ * Computes the largest display size inside a container that preserves the exact
+ * video aspect ratio without overflowing horizontally or vertically.
+ */
+export function computeFittedViewportSize(
+  containerWidth: number,
+  containerHeight: number,
+  videoWidth: number,
+  videoHeight: number,
+): { width: number; height: number } {
+  if (containerWidth <= 0 || containerHeight <= 0 || videoWidth <= 0 || videoHeight <= 0) {
+    return { width: 0, height: 0 };
+  }
+  const scale = Math.min(containerWidth / videoWidth, containerHeight / videoHeight);
+  return {
+    width: Math.max(1, Math.floor(videoWidth * scale)),
+    height: Math.max(1, Math.floor(videoHeight * scale)),
+  };
+}
+
+/**
  * Maps a pointer coordinate inside an element rendering a letterboxed/pillarboxed
  * (`object-fit: contain`) video frame into normalized device coordinates in `[0, 1]`.
  */

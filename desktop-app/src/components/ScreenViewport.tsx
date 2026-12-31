@@ -1,6 +1,10 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { SystemAction, TouchAction } from '@shared/protocol';
-import { domCodeToAndroidKeyCode, mapClientPointToNormalized } from '../input/coordinateMapper';
+import {
+  computeFittedViewportSize,
+  domCodeToAndroidKeyCode,
+  mapClientPointToNormalized,
+} from '../input/coordinateMapper';
 
 interface ScreenViewportProps {
   canvasRef: React.RefObject<HTMLCanvasElement>;
@@ -27,16 +31,49 @@ export function ScreenViewport({
   onSystemAction,
   onPasteClipboard,
 }: ScreenViewportProps) {
+  const frameRef = useRef<HTMLDivElement>(null);
   const pointerDownRef = useRef(false);
   const lastMoveSentAtRef = useRef(0);
+  const [boxSize, setBoxSize] = useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
+
+  useEffect(() => {
+    const el = frameRef.current;
+    if (!el) return;
+
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      setBoxSize({ width: rect.width, height: rect.height });
+    };
+
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const effectiveVideoW = videoWidth || canvasRef.current?.width || 1080;
+  const effectiveVideoH = videoHeight || canvasRef.current?.height || 1920;
+  const fitted = computeFittedViewportSize(
+    boxSize.width,
+    boxSize.height,
+    effectiveVideoW,
+    effectiveVideoH,
+  );
 
   const mapPointer = (e: React.PointerEvent<HTMLCanvasElement> | React.WheelEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
-    const w = videoWidth || canvas.width || 1080;
-    const h = videoHeight || canvas.height || 1920;
-    return mapClientPointToNormalized(e.clientX, e.clientY, rect, w, h);
+    return mapClientPointToNormalized(
+      e.clientX,
+      e.clientY,
+      rect,
+      effectiveVideoW,
+      effectiveVideoH,
+    );
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -106,7 +143,6 @@ export function ScreenViewport({
       return;
     }
 
-    // Printable single character without Ctrl/Alt/Meta -> send text directly
     if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault();
       onText(e.key);
@@ -129,19 +165,26 @@ export function ScreenViewport({
   };
 
   return (
-    <canvas
-      ref={canvasRef}
-      tabIndex={0}
-      aria-label="Mirrored mobile device screen. Click or drag to touch, right-click for Back, type to input text."
-      className="mirror-canvas"
-      onContextMenu={(e) => e.preventDefault()}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
-      onWheel={handleWheel}
-      onKeyDown={handleKeyDown}
-      onKeyUp={handleKeyUp}
-    />
+    <div ref={frameRef} className="viewport-frame">
+      <canvas
+        ref={canvasRef}
+        tabIndex={0}
+        aria-label="Mirrored mobile device screen. Click or drag to touch, right-click for Back, type to input text."
+        className="mirror-canvas"
+        style={
+          fitted.width > 0 && fitted.height > 0
+            ? { width: `${fitted.width}px`, height: `${fitted.height}px` }
+            : undefined
+        }
+        onContextMenu={(e) => e.preventDefault()}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onWheel={handleWheel}
+        onKeyDown={handleKeyDown}
+        onKeyUp={handleKeyUp}
+      />
+    </div>
   );
 }
