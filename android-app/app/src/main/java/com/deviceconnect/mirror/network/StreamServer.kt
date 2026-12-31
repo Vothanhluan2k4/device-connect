@@ -1,0 +1,276 @@
+package com.deviceconnect.mirror.network
+
+import android.util.Log
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+interface StreamServerListener {
+    fun onClientConnected(remoteAddress: String)
+    fun onClientDisconnected()
+    fun onStreamConfigRequested(configJson: String)
+    fun onKeyframeRequested()
+    fun onControlPacket(packet: Packet)
+    fun buildHelloPayload(): ByteArray
+    fun getCachedVideoConfig(): Pair<ByteArray, Boolean>?
+    fun getCachedAudioConfig(): ByteArray?
+}
+
+/**
+ * Local loopback TCP server bound to 127.0.0.1:27183 for USB ADB forwarding.
+ * Implements a drop-to-keyframe bounded media queue so streaming latency stays
+ * low even under temporary USB/host backpressure.
+ */
+class StreamServer(
+    private val port: Int = PacketProtocol.DEFAULT_PORT,
+    private val listener: StreamServerListener,
+) {
+    private val running = AtomicBoolean(false)
+    private val activeClient = AtomicReference<Socket?>(null)
+
+    private var serverSocket: ServerSocket? = null
+    private var acceptThread: Thread? = null
+
+    private val priorityQueue = LinkedBlockingQueue<Packet>(64)
+    private val mediaQueue = LinkedBlockingQueue<Packet>(MAX_MEDIA_QUEUE_DEPTH)
+
+    @Volatile
+    private var waitingForKeyframeAfterDrop = false
+
+    fun start() {
+        if (!running.compareAndSet(false, true)) return
+        acceptThread = Thread(::acceptLoop, "DeviceConnect-TcpAccept").apply { start() }
+    }
+
+    fun stop() {
+        running.set(false)
+        closeActiveClient()
+        try {
+            serverSocket?.close()
+        } catch (_: Throwable) {
+        }
+        serverSocket = null
+        acceptThread?.interrupt()
+        acceptThread = null
+    }
+
+    fun hasClient(): Boolean = activeClient.get()?.isConnected == true
+
+    fun sendPriority(packet: Packet) {
+        if (!hasClient()) return
+        if (!priorityQueue.offer(packet)) {
+            priorityQueue.poll()
+            priorityQueue.offer(packet)
+        }
+    }
+
+    fun sendVideoFrame(frameBytes: ByteArray, ptsUs: Long, isKeyFrame: Boolean, isHevc: Boolean) {
+        if (!hasClient()) return
+
+        if (waitingForKeyframeAfterDrop) {
+            if (!isKeyFrame) return
+            waitingForKeyframeAfterDrop = false
+        }
+
+        var flags = if (isKeyFrame) PacketFlags.KEYFRAME.toInt() else 0
+        if (isHevc) flags = flags or PacketFlags.CODEC_HEVC.toInt()
+
+        val packet = Packet(
+            type = PacketType.VIDEO_FRAME,
+            flags = flags.toByte(),
+            ptsUs = ptsUs,
+            payload = frameBytes,
+        )
+
+        if (!mediaQueue.offer(packet)) {
+            // Queue congested: drop stale frames and ask encoder for a clean IDR keyframe
+            mediaQueue.clear()
+            if (isKeyFrame) {
+                mediaQueue.offer(packet)
+                waitingForKeyframeAfterDrop = false
+            } else {
+                waitingForKeyframeAfterDrop = true
+                listener.onKeyframeRequested()
+            }
+        }
+    }
+
+    fun sendAudioFrame(opusBytes: ByteArray, ptsUs: Long) {
+        if (!hasClient()) return
+        val packet = Packet(
+            type = PacketType.AUDIO_FRAME,
+            flags = PacketFlags.NONE,
+            ptsUs = ptsUs,
+            payload = opusBytes,
+        )
+        // Drop oldest audio packet if saturated rather than stalling video
+        if (!mediaQueue.offer(packet)) {
+            mediaQueue.poll()
+            mediaQueue.offer(packet)
+        }
+    }
+
+    private fun acceptLoop() {
+        try {
+            val ss = ServerSocket().apply {
+                reuseAddress = true
+                bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 2)
+            }
+            serverSocket = ss
+            Log.i(TAG, "Listening on 127.0.0.1:$port")
+
+            while (running.get()) {
+                val client = try {
+                    ss.accept()
+                } catch (e: IOException) {
+                    if (running.get()) Log.w(TAG, "Accept error", e)
+                    break
+                }
+                handleClientSession(client)
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "TCP server failed", t)
+        }
+    }
+
+    private fun handleClientSession(socket: Socket) {
+        closeActiveClient()
+        socket.tcpNoDelay = true
+        socket.sendBufferSize = 512 * 1024
+        activeClient.set(socket)
+        priorityQueue.clear()
+        mediaQueue.clear()
+        waitingForKeyframeAfterDrop = false
+
+        val remote = socket.remoteSocketAddress?.toString() ?: "usb-client"
+        Log.i(TAG, "Client connected: $remote")
+        listener.onClientConnected(remote)
+
+        val sessionOpen = AtomicBoolean(true)
+
+        val writerThread = Thread({
+            try {
+                val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 64 * 1024))
+                // 1. Send HELLO metadata
+                PacketProtocol.writePacket(
+                    out,
+                    Packet(
+                        type = PacketType.HELLO,
+                        flags = PacketFlags.NONE,
+                        payload = listener.buildHelloPayload(),
+                    ),
+                )
+                // 2. Send cached video SPS/PPS immediately so decoder configures right away
+                listener.getCachedVideoConfig()?.let { (cfg, isHevc) ->
+                    PacketProtocol.writePacket(
+                        out,
+                        Packet(
+                            type = PacketType.VIDEO_CONFIG,
+                            flags = if (isHevc) PacketFlags.CODEC_HEVC else PacketFlags.NONE,
+                            payload = cfg,
+                        ),
+                    )
+                }
+                // 3. Send cached audio config
+                listener.getCachedAudioConfig()?.let { cfg ->
+                    PacketProtocol.writePacket(
+                        out,
+                        Packet(type = PacketType.AUDIO_CONFIG, payload = cfg),
+                    )
+                }
+                // 4. Request immediate IDR keyframe
+                listener.onKeyframeRequested()
+
+                while (running.get() && sessionOpen.get() && !socket.isClosed) {
+                    val nextPacket = priorityQueue.poll()
+                        ?: mediaQueue.poll(15, TimeUnit.MILLISECONDS)
+                        ?: continue
+                    PacketProtocol.writePacket(out, nextPacket)
+                }
+            } catch (e: IOException) {
+                if (running.get()) Log.i(TAG, "Writer closed: ${e.message}")
+            } finally {
+                sessionOpen.set(false)
+                try {
+                    socket.close()
+                } catch (_: Throwable) {
+                }
+            }
+        }, "DeviceConnect-TcpWriter").apply { start() }
+
+        // Reader loop runs on acceptThread until client disconnects
+        try {
+            val input = DataInputStream(BufferedInputStream(socket.getInputStream(), 32 * 1024))
+            while (running.get() && sessionOpen.get() && !socket.isClosed) {
+                val packet = PacketProtocol.readPacket(input)
+                dispatchIncomingPacket(packet)
+            }
+        } catch (e: IOException) {
+            if (running.get()) Log.i(TAG, "Client disconnected: ${e.message}")
+        } finally {
+            sessionOpen.set(false)
+            try {
+                socket.close()
+            } catch (_: Throwable) {
+            }
+            writerThread.interrupt()
+            try {
+                writerThread.join(500)
+            } catch (_: InterruptedException) {
+            }
+            activeClient.compareAndSet(socket, null)
+            listener.onClientDisconnected()
+        }
+    }
+
+    private fun dispatchIncomingPacket(packet: Packet) {
+        when (packet.type) {
+            PacketType.HEARTBEAT -> {
+                if ((packet.flags.toInt() and PacketFlags.ACK.toInt()) == 0) {
+                    sendPriority(
+                        Packet(
+                            type = PacketType.HEARTBEAT,
+                            flags = PacketFlags.ACK,
+                            ptsUs = packet.ptsUs,
+                            payload = packet.payload,
+                        ),
+                    )
+                }
+            }
+            PacketType.REQUEST_KEYFRAME -> listener.onKeyframeRequested()
+            PacketType.HELLO, PacketType.STREAM_CONFIG -> {
+                listener.onStreamConfigRequested(packet.payload.toString(Charsets.UTF_8))
+            }
+            PacketType.CONTROL_TOUCH,
+            PacketType.CONTROL_KEY,
+            PacketType.CONTROL_SCROLL,
+            PacketType.CONTROL_TEXT,
+            PacketType.CONTROL_SYSTEM,
+            PacketType.CLIPBOARD_SYNC,
+            -> listener.onControlPacket(packet)
+        }
+    }
+
+    private fun closeActiveClient() {
+        val prev = activeClient.getAndSet(null)
+        try {
+            prev?.close()
+        } catch (_: Throwable) {
+        }
+    }
+
+    companion object {
+        private const val TAG = "StreamServer"
+        private const val MAX_MEDIA_QUEUE_DEPTH = 6
+    }
+}
