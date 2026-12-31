@@ -86,22 +86,26 @@ export interface StreamSettings {
 
 export type ControlMode = 'adb-hybrid' | 'apk-accessibility' | 'ios-ble-hid';
 
+export type TransportKind = 'usb-net' | 'lan' | 'aoa-usb' | 'adb-usb' | 'usbmux-usb';
+
 export interface DiscoveredDevice {
   id: string;
   platform: 'android' | 'ios';
   name: string;
   model: string;
   state: 'ready' | 'unauthorized' | 'offline' | 'unpaired';
-  transport: 'aoa-usb' | 'adb-usb' | 'usbmux-usb';
+  transport: TransportKind;
   apkInstalled?: boolean;
   aoaActive?: boolean;
+  host?: string;
+  port?: number;
 }
 
 export interface SessionInfo {
   sessionId: string;
   deviceId: string;
   platform: 'android' | 'ios';
-  transport: 'aoa-usb' | 'adb-usb' | 'usbmux-usb';
+  transport: TransportKind;
   wsUrl: string;
   localPort: number;
   controlMode: ControlMode;

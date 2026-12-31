@@ -9,6 +9,7 @@ import {
   PacketStreamDecoder,
   PacketType,
   SessionInfo,
+  TransportKind,
   WirePacket,
   decodeSinglePacket,
   encodePacket,
@@ -22,7 +23,7 @@ interface ActiveSession {
   sessionId: string;
   deviceId: string;
   platform: 'android' | 'ios';
-  transportKind: 'aoa-usb' | 'adb-usb' | 'usbmux-usb';
+  transportKind: TransportKind;
   localPort: number;
   controlMode: ControlMode;
   stream: ByteStreamTransport;
@@ -130,6 +131,47 @@ export class SessionManager {
   }
 
   /**
+   * Connects directly over USB Tethering (RNDIS/NCM) or LAN TCP socket.
+   * Requires ZERO USB Debugging and ZERO Windows WinUSB driver installation.
+   */
+  async connectNetwork(
+    host: string,
+    port = DEFAULT_DEVICE_PORT,
+    transportKind: 'usb-net' | 'lan' = 'usb-net',
+  ): Promise<SessionInfo> {
+    await this.startHub();
+
+    const cleanHost = host.trim();
+    const deviceId = `${cleanHost}:${port}`;
+    for (const existing of this.sessions.values()) {
+      if (existing.deviceId === deviceId && !existing.closed) {
+        return this.toSessionInfo(existing);
+      }
+    }
+
+    let socket: net.Socket;
+    try {
+      socket = await this.connectTcpWithRetry(cleanHost, port, 3, 300);
+    } catch (err) {
+      throw new Error(
+        `Không kết nối được tới ${cleanHost}:${port}. Hãy chắc chắn app Device Connect trên điện thoại đã bấm "Start USB Mirror". (${(err as Error).message})`,
+      );
+    }
+
+    socket.setNoDelay(true);
+    const session = this.registerSession({
+      deviceId,
+      platform: 'android',
+      transportKind,
+      localPort: port,
+      controlMode: 'apk-accessibility',
+      stream: wrapTcpSocket(socket),
+      inputBridge: null,
+    });
+    return this.toSessionInfo(session);
+  }
+
+  /**
    * Primary plug-and-play connection via Android Open Accessory (AOA).
    * Works over a standard USB charging/data cable WITHOUT USB Debugging.
    */
@@ -208,7 +250,7 @@ export class SessionManager {
   private registerSession(opts: {
     deviceId: string;
     platform: 'android' | 'ios';
-    transportKind: 'aoa-usb' | 'adb-usb' | 'usbmux-usb';
+    transportKind: TransportKind;
     localPort: number;
     controlMode: ControlMode;
     stream: ByteStreamTransport;
@@ -265,8 +307,7 @@ export class SessionManager {
   setControlMode(sessionId: string, mode: ControlMode): SessionInfo | null {
     const session = this.sessions.get(sessionId);
     if (!session) return null;
-    if (session.transportKind === 'aoa-usb' && mode === 'adb-hybrid') {
-      // AOA does not use ADB; stay on pure-APK control over USB Bulk
+    if (session.transportKind !== 'adb-usb' && mode === 'adb-hybrid') {
       session.controlMode = 'apk-accessibility';
     } else {
       session.controlMode = mode;

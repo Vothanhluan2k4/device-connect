@@ -126,7 +126,7 @@ export function App() {
     setBusyDeviceId(device.id);
     try {
       const effectiveControlMode: ControlMode =
-        device.transport === 'aoa-usb' ? 'apk-accessibility' : controlMode;
+        device.transport === 'adb-usb' ? controlMode : 'apk-accessibility';
       const session = await window.deviceConnect.connectSession(
         device.id,
         device.transport,
@@ -134,11 +134,21 @@ export function App() {
       );
       setActiveSession(session);
       setControlMode(session.controlMode);
-      notify(
-        session.transport === 'aoa-usb'
-          ? `Connected to ${device.name} over USB cable (No USB Debugging)`
-          : `Connected to ${device.name} on ADB port ${session.localPort}`,
-      );
+      notify(`Connected to ${device.name} (${session.transport})`);
+    } catch (err) {
+      notify((err as Error).message, true);
+    } finally {
+      setBusyDeviceId(null);
+    }
+  };
+
+  const handleConnectDirectIp = async (address: string) => {
+    setBusyDeviceId('direct-ip');
+    try {
+      const session = await window.deviceConnect.connectDirectIp(address);
+      setActiveSession(session);
+      setControlMode(session.controlMode);
+      notify(`Connected directly to ${address}`);
     } catch (err) {
       notify((err as Error).message, true);
     } finally {
@@ -242,6 +252,7 @@ export function App() {
         busyDeviceId={busyDeviceId}
         onRefresh={refreshDevices}
         onConnect={handleConnect}
+        onConnectDirectIp={handleConnectDirectIp}
         onDisconnect={handleDisconnect}
         onInstallApk={handleInstallApk}
         onLaunchApp={handleLaunchApp}
@@ -335,31 +346,33 @@ export function App() {
             />
           ) : (
             <div className="empty-stage">
-              <h2>Plug In Any USB Cable — No USB Debugging Required</h2>
+              <h2>Connect Without USB Debugging</h2>
               <p>
                 Hardware H.264/H.265 screen mirroring, Opus system audio, and mouse &amp; keyboard
-                control using Android Open Accessory (AOA) over a normal charging/data cable.
+                control — zero root, zero USB Debugging, zero Windows driver hacks.
               </p>
               <ol className="step-list">
                 <li>
                   <span className="step-num">1</span>
                   <div>
-                    <strong>Plug your phone into the laptop</strong> with a regular USB cable (no
-                    Developer Options or USB Debugging needed).
+                    <strong>Plug in your USB cable</strong> and turn on{' '}
+                    <em>USB Tethering (Chia sẻ kết nối qua USB)</em> on your phone — or simply
+                    connect both devices to the same Wi-Fi.
                   </div>
                 </li>
                 <li>
                   <span className="step-num">2</span>
                   <div>
-                    Click <strong>Mirror via USB</strong> in the left sidebar. Your phone will
-                    automatically prompt <em>&quot;Open Device Connect?&quot;</em>.
+                    Open <strong>Device Connect</strong> on your phone and tap{' '}
+                    <strong>Start USB Mirror</strong> (approve screen sharing).
                   </div>
                 </li>
                 <li>
                   <span className="step-num">3</span>
                   <div>
-                    Tap <strong>OK</strong> and approve screen sharing on your phone — 60 FPS video,
-                    audio, and remote control start immediately.
+                    Your phone appears automatically in the left sidebar as{' '}
+                    <strong>USB TETHER / WI-FI</strong> — click <strong>Mirror Now</strong> (or
+                    type the IP shown on the phone screen).
                   </div>
                 </li>
               </ol>

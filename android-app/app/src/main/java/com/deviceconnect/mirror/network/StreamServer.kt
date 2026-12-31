@@ -124,10 +124,10 @@ class StreamServer(
         try {
             val ss = ServerSocket().apply {
                 reuseAddress = true
-                bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 2)
+                bind(InetSocketAddress(InetAddress.getByName("0.0.0.0"), port), 4)
             }
             serverSocket = ss
-            Log.i(TAG, "Listening on 127.0.0.1:$port")
+            Log.i(TAG, "Listening on 0.0.0.0:$port (USB Tethering / LAN / ADB)")
 
             while (running.get()) {
                 val client = try {

@@ -104,11 +104,28 @@ export class AoaManager {
   private async switchDeviceToAoaMode(device: USBDevice): Promise<void> {
     try {
       await device.open();
+      if (!device.configuration && device.configurations.length > 0) {
+        await device.selectConfiguration(device.configurations[0].configurationValue);
+      }
+      const firstIface = device.configuration?.interfaces[0];
+      if (firstIface) {
+        await device.claimInterface(firstIface.interfaceNumber);
+      }
     } catch (err) {
-      throw new Error(
-        `Cannot open Android USB interface directly (${(err as Error).message}). ` +
-          `On Windows, ensure WinUSB driver is bound or check Diagnostics -> USB Cable Setup.`,
-      );
+      const msg = (err as Error).message || '';
+      try {
+        await device.close();
+      } catch {
+        // ignore
+      }
+      if (/incompatible driver|access denied|not supported|invalid state/i.test(msg)) {
+        throw new Error(
+          `Windows đang gán driver MTP/PTP (WPD) cho ${device.productName || 'điện thoại'} nên chặn kết nối USB AOA trực tiếp. ` +
+            `Cách nhanh nhất (không cần USB Debugging, không cần cài driver): bật "Chia sẻ kết nối qua USB (USB Tethering)" trên điện thoại hoặc dùng chung Wi-Fi, mở app Device Connect → bấm "Start Mirror", rồi chọn thiết bị ở mục USB Network / LAN. ` +
+            `(Hoặc cài driver WinUSB qua Zadig nếu muốn dùng AOA thuần.)`,
+        );
+      }
+      throw new Error(`Cannot open Android USB interface: ${msg}`);
     }
 
     try {

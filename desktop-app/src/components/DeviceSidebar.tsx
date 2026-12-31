@@ -1,4 +1,5 @@
-import { Download, Play, Plug, RefreshCw, Smartphone, Unplug, Wrench } from 'lucide-react';
+import { useState } from 'react';
+import { Download, Play, Plug, RefreshCw, Smartphone, Unplug, Wifi, Wrench } from 'lucide-react';
 import { DiscoveredDevice, EnvironmentDiagnostics, SessionInfo } from '@shared/protocol';
 
 interface DeviceSidebarProps {
@@ -8,6 +9,7 @@ interface DeviceSidebarProps {
   busyDeviceId: string | null;
   onRefresh: () => void;
   onConnect: (device: DiscoveredDevice) => void;
+  onConnectDirectIp: (address: string) => void;
   onDisconnect: () => void;
   onInstallApk: (serial: string) => void;
   onLaunchApp: (serial: string) => void;
@@ -21,11 +23,20 @@ export function DeviceSidebar({
   busyDeviceId,
   onRefresh,
   onConnect,
+  onConnectDirectIp,
   onDisconnect,
   onInstallApk,
   onLaunchApp,
   onOpenTroubleshooter,
 }: DeviceSidebarProps) {
+  const [directIp, setDirectIp] = useState('');
+
+  const handleDirectSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!directIp.trim()) return;
+    onConnectDirectIp(directIp.trim());
+  };
+
   return (
     <aside className="sidebar" aria-label="USB Device Manager">
       <div className="sidebar-header">
@@ -38,23 +49,24 @@ export function DeviceSidebar({
           className="btn btn-icon"
           onClick={onRefresh}
           aria-label="Refresh connected USB devices"
-          title="Refresh USB devices"
+          title="Refresh devices"
         >
           <RefreshCw size={14} />
         </button>
       </div>
 
       <div className="sidebar-section-label">
-        <span>USB Devices</span>
+        <span>Connected Devices</span>
         <span>{devices.length}</span>
       </div>
 
       <div className="device-list" role="list">
         {devices.length === 0 ? (
           <div className="device-card" role="status">
-            <div className="device-name">No USB devices detected</div>
+            <div className="device-name">No devices detected</div>
             <div className="device-meta">
-              Just plug in your Android or iPhone USB charging/data cable — no USB Debugging needed.
+              Plug in USB cable (enable USB Tethering or start Device Connect on phone) — no USB
+              Debugging required.
             </div>
           </div>
         ) : (
@@ -71,11 +83,18 @@ export function DeviceSidebar({
                     : 'offline';
 
             const transportBadge =
-              dev.transport === 'aoa-usb'
-                ? 'USB CABLE (NO DEBUG)'
-                : dev.transport === 'adb-usb'
-                  ? 'ADB (OPTIONAL)'
-                  : 'iOS USB';
+              dev.transport === 'usb-net'
+                ? 'USB TETHER (NO DEBUG)'
+                : dev.transport === 'lan'
+                  ? 'WI-FI / LAN (NO DEBUG)'
+                  : dev.transport === 'aoa-usb'
+                    ? 'USB AOA (WINUSB)'
+                    : dev.transport === 'adb-usb'
+                      ? 'ADB (OPTIONAL)'
+                      : 'iOS USB';
+
+            const isNetOrAoa =
+              dev.transport === 'usb-net' || dev.transport === 'lan' || dev.transport === 'aoa-usb';
 
             return (
               <div
@@ -86,7 +105,11 @@ export function DeviceSidebar({
                 <div className="device-card-top">
                   <div>
                     <div className="device-name">
-                      <Smartphone size={13} style={{ verticalAlign: '-2px', marginRight: 5 }} />
+                      {dev.transport === 'lan' ? (
+                        <Wifi size={13} style={{ verticalAlign: '-2px', marginRight: 5 }} />
+                      ) : (
+                        <Smartphone size={13} style={{ verticalAlign: '-2px', marginRight: 5 }} />
+                      )}
                       {dev.name}
                     </div>
                     <div className="device-meta">
@@ -97,7 +120,7 @@ export function DeviceSidebar({
                 </div>
 
                 <div className="device-actions">
-                  {dev.transport === 'aoa-usb' && (
+                  {isNetOrAoa && (
                     <>
                       {isConnected ? (
                         <button
@@ -112,12 +135,16 @@ export function DeviceSidebar({
                       ) : (
                         <button
                           type="button"
-                          className="btn btn-primary"
+                          className={dev.transport === 'aoa-usb' ? 'btn' : 'btn btn-primary'}
                           disabled={isBusy}
                           onClick={() => onConnect(dev)}
                         >
                           <Plug size={12} />
-                          {isBusy ? 'Prompting phone…' : 'Mirror via USB'}
+                          {isBusy
+                            ? 'Connecting…'
+                            : dev.transport === 'aoa-usb'
+                              ? 'Mirror (AOA)'
+                              : 'Mirror Now'}
                         </button>
                       )}
                     </>
@@ -161,7 +188,7 @@ export function DeviceSidebar({
                       ) : (
                         <button
                           type="button"
-                          className="btn"
+                          className="btn btn-primary"
                           disabled={isBusy}
                           onClick={() => onConnect(dev)}
                         >
@@ -174,16 +201,12 @@ export function DeviceSidebar({
 
                   {dev.transport === 'adb-usb' && dev.state === 'unauthorized' && (
                     <div className="device-meta">
-                      Use the &quot;USB CABLE (NO DEBUG)&quot; entry above, or tap Allow USB debugging.
+                      Use USB Tethering / LAN (no debugging) or tap Allow USB debugging.
                     </div>
                   )}
 
                   {dev.platform === 'ios' && (
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={onOpenTroubleshooter}
-                    >
+                    <button type="button" className="btn" onClick={onOpenTroubleshooter}>
                       iOS USB &amp; BLE Setup
                     </button>
                   )}
@@ -194,11 +217,47 @@ export function DeviceSidebar({
         )}
       </div>
 
+      <form
+        onSubmit={handleDirectSubmit}
+        style={{
+          padding: '10px 12px',
+          borderTop: '1px solid var(--border-subtle)',
+          display: 'flex',
+          gap: 6,
+        }}
+      >
+        <input
+          type="text"
+          aria-label="Phone USB Tether or Wi-Fi IP address"
+          placeholder="IP điện thoại (vd: 192.168.42.129)"
+          value={directIp}
+          onChange={(e) => setDirectIp(e.target.value)}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            background: 'var(--bg-elevated)',
+            border: '1px solid var(--border-subtle)',
+            borderRadius: 'var(--radius-sm)',
+            padding: '5px 8px',
+            fontSize: 11,
+            fontFamily: 'var(--font-mono)',
+          }}
+        />
+        <button
+          type="submit"
+          className="btn btn-primary"
+          disabled={!directIp.trim() || busyDeviceId === 'direct-ip'}
+          style={{ padding: '5px 9px' }}
+        >
+          Go
+        </button>
+      </form>
+
       <div className="sidebar-footer">
         <div className="diag-grid">
           <div className="diag-item">
             <span className={`dot ${diagnostics?.usbAoaAvailable ? 'ok' : 'missing'}`} />
-            <span>USB AOA</span>
+            <span>USB / Net</span>
           </div>
           <div className="diag-item">
             <span className={`dot ${diagnostics?.ffmpegPath ? 'ok' : 'missing'}`} />

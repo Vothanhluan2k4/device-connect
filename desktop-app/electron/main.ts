@@ -2,9 +2,10 @@ import { app, BrowserWindow, clipboard, ipcMain } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ControlMode, DiscoveredDevice, EnvironmentDiagnostics } from '../shared/protocol';
+import { ControlMode, DEFAULT_DEVICE_PORT, DiscoveredDevice, EnvironmentDiagnostics, TransportKind } from '../shared/protocol';
 import { AdbManager } from './adb/adbManager';
 import { UsbmuxClient, getIosControlGuidance } from './ios/usbmuxClient';
+import { NetDiscoveryManager } from './network/netDiscovery';
 import { resolveFfmpegPath } from './recorder/mp4Recorder';
 import { SessionManager } from './transport/sessionManager';
 import { AoaManager } from './usb/aoaManager';
@@ -12,6 +13,7 @@ import { AoaManager } from './usb/aoaManager';
 let mainWindow: BrowserWindow | null = null;
 const adbManager = new AdbManager();
 const aoaManager = new AoaManager();
+const netDiscovery = new NetDiscoveryManager();
 const usbmuxClient = new UsbmuxClient();
 
 let lastRemoteClipboardText: string | null = null;
@@ -64,6 +66,9 @@ function registerIpcHandlers(): void {
   aoaManager.watchHotplug(() => {
     mainWindow?.webContents.send('devices:changed');
   });
+  netDiscovery.start(() => {
+    mainWindow?.webContents.send('devices:changed');
+  });
 
   ipcMain.handle('diagnostics:get', async (): Promise<EnvironmentDiagnostics> => {
     const [usbAoaAvailable, adbVersion, usbmuxAvailable] = await Promise.all([
@@ -83,13 +88,15 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('devices:list', async (): Promise<DiscoveredDevice[]> => {
-    const [aoaDevices, adbDevices, iosDevices] = await Promise.all([
+    netDiscovery.sendProbe();
+    const [netDevices, aoaDevices, adbDevices, iosDevices] = await Promise.all([
+      Promise.resolve(netDiscovery.listDevices()),
       aoaManager.listDevices(),
       adbManager.listDevices(),
       usbmuxClient.listDevices(),
     ]);
-    // Primary plug-and-play USB (AOA, no USB Debugging) listed first, followed by iOS & optional ADB
-    return [...aoaDevices, ...iosDevices, ...adbDevices];
+    // Zero-driver USB Tethering / LAN first, then AOA USB, iOS, and optional ADB
+    return [...netDevices, ...aoaDevices, ...iosDevices, ...adbDevices];
   });
 
   ipcMain.handle('android:installApk', async (_evt, serial: string) => {
@@ -107,15 +114,27 @@ function registerIpcHandlers(): void {
     async (
       _evt,
       deviceId: string,
-      transport: 'aoa-usb' | 'adb-usb' | 'usbmux-usb',
+      transport: TransportKind,
       controlMode: ControlMode,
     ) => {
+      if (transport === 'usb-net' || transport === 'lan') {
+        const [host, portStr] = deviceId.split(':');
+        const port = Number(portStr) || DEFAULT_DEVICE_PORT;
+        return sessionManager.connectNetwork(host, port, transport);
+      }
       if (transport === 'aoa-usb') {
         return sessionManager.connectAndroidAoa(deviceId);
       }
       return sessionManager.connectAndroid(deviceId, controlMode);
     },
   );
+
+  ipcMain.handle('session:connectDirectIp', async (_evt, rawAddress: string) => {
+    const trimmed = rawAddress.trim();
+    const [host, portStr] = trimmed.split(':');
+    const port = Number(portStr) || DEFAULT_DEVICE_PORT;
+    return sessionManager.connectNetwork(host, port, 'usb-net');
+  });
 
   ipcMain.handle('session:disconnect', async (_evt, sessionId: string) => {
     await sessionManager.disconnect(sessionId);
@@ -179,6 +198,7 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', () => {
+  netDiscovery.stop();
   sessionManager.dispose().catch(() => {});
 });
 

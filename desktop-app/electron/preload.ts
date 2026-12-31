@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { ControlMode, DiscoveredDevice, EnvironmentDiagnostics, SessionInfo } from '../shared/protocol';
+import { ControlMode, DiscoveredDevice, EnvironmentDiagnostics, SessionInfo, TransportKind } from '../shared/protocol';
 
 export interface DeviceConnectBridge {
   getDiagnostics(): Promise<EnvironmentDiagnostics>;
@@ -8,9 +8,10 @@ export interface DeviceConnectBridge {
   launchAndroidApp(serial: string): Promise<{ ok: boolean }>;
   connectSession(
     deviceId: string,
-    transport: 'aoa-usb' | 'adb-usb' | 'usbmux-usb',
+    transport: TransportKind,
     controlMode: ControlMode,
   ): Promise<SessionInfo>;
+  connectDirectIp(address: string): Promise<SessionInfo>;
   disconnectSession(sessionId: string): Promise<{ ok: boolean }>;
   setControlMode(sessionId: string, mode: ControlMode): Promise<SessionInfo | null>;
   startRecording(sessionId: string): Promise<{ path: string }>;
@@ -35,6 +36,7 @@ const api: DeviceConnectBridge = {
   launchAndroidApp: (serial) => ipcRenderer.invoke('android:launchApp', serial),
   connectSession: (deviceId, transport, controlMode) =>
     ipcRenderer.invoke('session:connect', deviceId, transport, controlMode),
+  connectDirectIp: (address) => ipcRenderer.invoke('session:connectDirectIp', address),
   disconnectSession: (sessionId) => ipcRenderer.invoke('session:disconnect', sessionId),
   setControlMode: (sessionId, mode) => ipcRenderer.invoke('session:setControlMode', sessionId, mode),
   startRecording: (sessionId) => ipcRenderer.invoke('recording:start', sessionId),

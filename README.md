@@ -49,11 +49,12 @@ npm run build
 npm start
 ```
 
-### 3. Plug & Mirror via USB Cable (No USB Debugging)
-1. Plug your phone into the laptop with a regular USB charging/data cable.
-2. Click **Mirror via USB** in the Device Connect Desktop sidebar.
-3. Your phone automatically shows **"Open Device Connect?"** — tap **OK** and confirm screen sharing.
-4. Video (60 FPS), system audio, and mouse/keyboard control begin immediately over USB.
+### 3. Plug & Mirror (No USB Debugging, No Windows Driver Needed)
+1. **Option 1 (Fastest — Zero Driver on Windows/Mac/Linux):** Plug your phone into the laptop with a USB cable and turn on **USB Tethering** (*Chia sẻ kết nối qua USB*) — or connect both devices to the same Wi-Fi.
+2. Open **Device Connect** on the phone and tap **Start USB Mirror** (approve screen sharing).
+3. Your phone appears automatically in the Desktop sidebar as **USB TETHER (NO DEBUG)** or **WI-FI / LAN** (you can also enter the IP shown on the phone screen). Click **Mirror Now**!
+4. **Option 2 (Pure AOA USB Cable):** If Windows binds WinUSB to the Android interface (`VID 0x18D1 / PID 0x2D00`), click **Mirror (AOA)** to connect directly over raw USB bulk transfers.
+5. **Option 3 (Optional ADB):** If USB Debugging is already enabled on the phone, click **Mirror (ADB)** for 1-click APK deploy and ADB Hybrid input.
 
 > **Notes:**
 > - For reverse touch/keyboard control without USB Debugging, enable **Device Connect Remote Control** once in Android Accessibility settings (the app provides a direct button).

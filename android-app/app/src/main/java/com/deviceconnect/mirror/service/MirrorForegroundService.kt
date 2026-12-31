@@ -36,6 +36,7 @@ import com.deviceconnect.mirror.capture.VideoStreamSpec
 import com.deviceconnect.mirror.control.ClipboardSync
 import com.deviceconnect.mirror.control.ControlExecutor
 import com.deviceconnect.mirror.control.MirrorAccessibilityService
+import com.deviceconnect.mirror.network.DiscoveryBeacon
 import com.deviceconnect.mirror.network.Packet
 import com.deviceconnect.mirror.network.PacketFlags
 import com.deviceconnect.mirror.network.PacketProtocol
@@ -70,6 +71,7 @@ class MirrorForegroundService : Service(), StreamServerListener {
     private var videoEncoder: VideoEncoder? = null
     private var audioEncoder: AudioCaptureEncoder? = null
     private var streamTransport: StreamTransport? = null
+    private var discoveryBeacon: DiscoveryBeacon? = null
     private var clipboardSync: ClipboardSync? = null
     private var controlExecutor: ControlExecutor? = null
     private var displayManager: DisplayManager? = null
@@ -268,7 +270,10 @@ class MirrorForegroundService : Service(), StreamServerListener {
             registerUsbDetachReceiver()
         } else {
             transport = StreamServer(PacketProtocol.DEFAULT_PORT, this)
-            transportLabel = "ADB Fallback (127.0.0.1:27183)"
+            val beacon = DiscoveryBeacon(PacketProtocol.DEFAULT_PORT)
+            beacon.start()
+            discoveryBeacon = beacon
+            transportLabel = DiscoveryBeacon.formatDisplayAddress(PacketProtocol.DEFAULT_PORT)
         }
         streamTransport = transport
 
@@ -437,6 +442,9 @@ class MirrorForegroundService : Service(), StreamServerListener {
 
         displayManager?.unregisterDisplayListener(displayListener)
         displayManager = null
+
+        discoveryBeacon?.stop()
+        discoveryBeacon = null
 
         streamTransport?.stop()
         streamTransport = null
