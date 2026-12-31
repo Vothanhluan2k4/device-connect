@@ -8,12 +8,12 @@
 
 Toàn bộ runtime (**Node.js, Chromium và FFmpeg**) đã được đóng gói sẵn bên trong file cài đặt:
 
-1. **Tải bộ cài tại [GitHub Releases](https://github.com/Vothanhluan2k4/device-connect/releases):**
-   * **Windows (Bộ cài có shortcut):** `Device-Connect-Setup-x.y.z-x64.exe`
-   * **Windows (Chạy ngay không cần cài):** `Device-Connect-Portable-x.y.z-x64.exe`
-   * **macOS:** `Device-Connect-x.y.z.dmg`
-   * **Linux:** `Device-Connect-x.y.z.AppImage` hoặc `.deb`
-   * **Điện thoại Android:** `device-connect.apk`
+1. **Tải trực tiếp bộ cài mới nhất tại [GitHub Releases](https://github.com/Vothanhluan2k4/device-connect/releases/latest):**
+   * **Windows (Bộ cài có shortcut):** [Device-Connect-Setup.exe](https://github.com/Vothanhluan2k4/device-connect/releases/latest/download/Device-Connect-Setup.exe)
+   * **Windows (Chạy ngay không cần cài):** [Device-Connect-Portable.exe](https://github.com/Vothanhluan2k4/device-connect/releases/latest/download/Device-Connect-Portable.exe)
+   * **macOS:** [Xem file `.dmg` tại Releases](https://github.com/Vothanhluan2k4/device-connect/releases/latest)
+   * **Linux:** [Device-Connect.AppImage](https://github.com/Vothanhluan2k4/device-connect/releases/latest/download/Device-Connect.AppImage) hoặc [Device-Connect.deb](https://github.com/Vothanhluan2k4/device-connect/releases/latest/download/Device-Connect.deb)
+   * **Điện thoại Android:** [device-connect.apk](https://github.com/Vothanhluan2k4/device-connect/releases/latest/download/device-connect.apk)
 2. **Cài app trên Laptop** (chạy file `.exe` / `.dmg` / `.AppImage`).
    * *Lưu ý Windows SmartScreen:* Vì bản mã nguồn mở chưa mua chứng chỉ ký số thương mại, lần đầu mở Windows có thể hiện cảnh báo bảo vệ — chọn **More info → Run anyway**.
 3. **Cài `device-connect.apk`** lên điện thoại Android 1 lần duy nhất *(không cần bật Developer Options / USB Debugging)*.

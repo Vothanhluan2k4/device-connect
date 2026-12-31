@@ -38,23 +38,22 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: Device Connect
-  artifactName: "Device-Connect-Setup-${version}-${arch}.${ext}"
+  artifactName: "Device-Connect-Setup.${ext}"
 portable:
-  artifactName: "Device-Connect-Portable-${version}-${arch}.${ext}"
+  artifactName: "Device-Connect-Portable.${ext}"
 mac:
   icon: build/icon.png
   category: public.app-category.utilities
   target:
     - dmg
-    - zip
-  artifactName: "Device-Connect-${version}-${arch}.${ext}"
+  artifactName: "Device-Connect-${arch}.${ext}"
 linux:
   icon: build/icon.png
   category: Utility
   target:
     - AppImage
     - deb
-  artifactName: "Device-Connect-${version}-${arch}.${ext}"
+  artifactName: "Device-Connect.${ext}"
 publish:
   provider: github
   owner: Vothanhluan2k4

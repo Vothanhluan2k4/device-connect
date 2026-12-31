@@ -27,18 +27,18 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Decode optional release keystore
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
-        shell: bash
-        run: |
-          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > release.keystore
-          echo "ANDROID_KEYSTORE_PATH=$(pwd)/release.keystore" >> "$GITHUB_ENV"
       - name: Build Android Release APK
         env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
         run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.keystore
+            export ANDROID_KEYSTORE_PATH="$(pwd)/release.keystore"
+          fi
           chmod +x ./gradlew
           ./gradlew testDebugUnitTest assembleRelease
       - uses: actions/upload-artifact@v4
@@ -54,17 +54,16 @@ jobs:
           - os: windows-latest
             artifact_name: release-windows
             files: |
-              desktop-app/release/Device-Connect-Setup-*.exe
-              desktop-app/release/Device-Connect-Portable-*.exe
+              desktop-app/release/Device-Connect-Setup.exe
+              desktop-app/release/Device-Connect-Portable.exe
           - os: macos-latest
             artifact_name: release-macos
-            files: |
-              desktop-app/release/Device-Connect-*.dmg
+            files: desktop-app/release/Device-Connect-*.dmg
           - os: ubuntu-latest
             artifact_name: release-linux
             files: |
-              desktop-app/release/Device-Connect-*.AppImage
-              desktop-app/release/Device-Connect-*.deb
+              desktop-app/release/Device-Connect.AppImage
+              desktop-app/release/Device-Connect.deb
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -81,6 +80,8 @@ jobs:
       - run: npm test
       - run: npm run build
       - name: Package standalone installer
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npx electron-builder --publish never
       - uses: actions/upload-artifact@v4
         with:
@@ -95,19 +96,21 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+      - name: List release assets
+        run: ls -lh artifacts/
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.tag || github.ref_name }}
-          name: Device Connect ${{ inputs.tag || github.ref_name }}
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: Device Connect ${{ github.event.inputs.tag || github.ref_name }}
           generate_release_notes: true
           body: |
             ## Cài đặt cho người dùng cuối (Không cần Node.js, npm hay FFmpeg)
 
-            - **Windows (Bộ cài đặt):** `Device-Connect-Setup-*.exe`
-            - **Windows (Chạy ngay không cần cài):** `Device-Connect-Portable-*.exe`
-            - **macOS:** `Device-Connect-*.dmg`
-            - **Linux:** `Device-Connect-*.AppImage` / `.deb`
+            - **Windows (Bộ cài đặt):** `Device-Connect-Setup.exe`
+            - **Windows (Chạy ngay không cần cài):** `Device-Connect-Portable.exe`
+            - **macOS:** `Device-Connect-arm64.dmg`
+            - **Linux:** `Device-Connect.AppImage` / `Device-Connect.deb`
             - **Android:** `device-connect.apk`
 
             > Lưu ý Windows SmartScreen: nếu Windows hiện cảnh báo bảo vệ khi chạy bản chưa ký số, bấm **More info → Run anyway**.
