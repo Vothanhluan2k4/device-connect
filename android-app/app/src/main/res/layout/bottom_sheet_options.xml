@@ -119,7 +119,7 @@
         android:layout_marginTop="18dp"
         android:fontFamily="monospace"
         android:gravity="center"
-        android:text="Device Connect v1.0.0 · Protocol v1"
+        android:text="Device Connect v1.0.1 · Protocol v1"
         android:textColor="@color/text_muted"
         android:textSize="11sp" />
 </LinearLayout>

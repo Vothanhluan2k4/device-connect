@@ -177,7 +177,7 @@ export function SettingsModal({
               <div className="diag-row">
                 <span>Phiên bản Desktop</span>
                 <span className="diag-ok">
-                  v{diagnostics?.appVersion ?? '1.0.0'} · Protocol v{diagnostics?.protocolVersion ?? 1}
+                  v{diagnostics?.appVersion ?? '1.0.1'} · Protocol v{diagnostics?.protocolVersion ?? 1}
                 </span>
               </div>
               <div className="diag-row">
