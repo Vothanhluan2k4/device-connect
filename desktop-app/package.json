@@ -1,7 +1,11 @@
 {
   "name": "device-connect-desktop",
   "version": "1.0.0",
-  "author": "Device Connect",
+  "author": {
+    "name": "VoThanhLuan",
+    "email": "luandangnhap@gmail.com"
+  },
+  "homepage": "https://github.com/Vothanhluan2k4/device-connect",
   "description": "Low-latency USB screen mirroring, audio streaming, and reverse control for Android & iOS",
   "private": true,
   "main": "dist-electron/electron/main.js",

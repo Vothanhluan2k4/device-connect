@@ -49,6 +49,7 @@ mac:
   artifactName: "Device-Connect-${arch}.${ext}"
 linux:
   icon: build/icon.png
+  maintainer: "VoThanhLuan <luandangnhap@gmail.com>"
   category: Utility
   target:
     - AppImage
