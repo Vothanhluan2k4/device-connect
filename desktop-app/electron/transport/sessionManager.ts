@@ -31,6 +31,7 @@ interface ActiveSession {
   inputBridge: AdbInputBridge | null;
   recorder: Mp4Recorder;
   wsClients: Set<WebSocket>;
+  wsWaitingKeyframe: WeakSet<WebSocket>;
   lastHelloRaw: Uint8Array | null;
   lastVideoConfigRaw: Uint8Array | null;
   lastVideoConfigPayload: Uint8Array | null;
@@ -269,6 +270,7 @@ export class SessionManager {
       inputBridge: opts.inputBridge,
       recorder: new Mp4Recorder(),
       wsClients: new Set(),
+      wsWaitingKeyframe: new WeakSet(),
       lastHelloRaw: null,
       lastVideoConfigRaw: null,
       lastVideoConfigPayload: null,
@@ -419,8 +421,26 @@ export class SessionManager {
 
     for (const ws of session.wsClients) {
       if (ws.readyState === WebSocket.OPEN) {
-        if (pkt.type === PacketType.VIDEO_FRAME && ws.bufferedAmount > 2 * 1024 * 1024) {
-          continue;
+        if (pkt.type === PacketType.VIDEO_FRAME) {
+          const isKeyframe = (pkt.flags & PacketFlags.KEYFRAME) !== 0;
+          if (ws.bufferedAmount > 2 * 1024 * 1024) {
+            if (!isKeyframe) {
+              if (!session.wsWaitingKeyframe.has(ws)) {
+                session.wsWaitingKeyframe.add(ws);
+                this.writeToDevice(session, {
+                  type: PacketType.REQUEST_KEYFRAME,
+                  flags: PacketFlags.NONE,
+                  ptsUs: 0n,
+                  payload: new Uint8Array(0),
+                });
+              }
+              continue;
+            }
+          }
+          if (session.wsWaitingKeyframe.has(ws)) {
+            if (!isKeyframe) continue;
+            session.wsWaitingKeyframe.delete(ws);
+          }
         }
         ws.send(raw);
       }

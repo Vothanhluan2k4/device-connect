@@ -80,3 +80,18 @@ export function concatBytes(a: Uint8Array | null, b: Uint8Array): Uint8Array {
   merged.set(b, a.byteLength);
   return merged;
 }
+
+/**
+ * Checks whether an Annex-B frame already starts with SPS/PPS (H.264) or VPS/SPS (H.265)
+ * so we do not prepend duplicate parameter sets on encoders that inline them into IDR frames.
+ */
+export function containsParameterSets(data: Uint8Array, isHevc: boolean): boolean {
+  const units = findAnnexBNalUnits(data);
+  if (isHevc) {
+    return units.some((u) => {
+      const hevcType = (data[u.offset] >> 1) & 0x3f;
+      return hevcType === 32 || hevcType === 33;
+    });
+  }
+  return units.some((u) => u.nalType === 7);
+}

@@ -10,10 +10,11 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 interface StreamServerListener {
     fun onClientConnected(remoteAddress: String)
@@ -27,9 +28,9 @@ interface StreamServerListener {
 }
 
 /**
- * Local loopback TCP server bound to 127.0.0.1:27183 for USB ADB forwarding.
- * Implements a drop-to-keyframe bounded media queue so streaming latency stays
- * low even under temporary USB/host backpressure.
+ * TCP server bound to 0.0.0.0:27183 for USB Tethering (RNDIS), LAN, and ADB forwarding.
+ * Uses isolated priority, video, and audio queues so audio backpressure can NEVER evict
+ * an H.264/H.265 video reference frame and break the client decoder.
  */
 class StreamServer(
     private val port: Int = PacketProtocol.DEFAULT_PORT,
@@ -41,10 +42,11 @@ class StreamServer(
     private var serverSocket: ServerSocket? = null
     private var acceptThread: Thread? = null
 
-    private val priorityQueue = LinkedBlockingQueue<Packet>(64)
-    private val mediaQueue = LinkedBlockingQueue<Packet>(MAX_MEDIA_QUEUE_DEPTH)
-
-    @Volatile
+    private val queueLock = ReentrantLock()
+    private val hasData = queueLock.newCondition()
+    private val priorityQueue = ArrayDeque<Packet>(MAX_PRIORITY_QUEUE_DEPTH)
+    private val videoQueue = ArrayDeque<Packet>(MAX_VIDEO_QUEUE_DEPTH)
+    private val audioQueue = ArrayDeque<Packet>(MAX_AUDIO_QUEUE_DEPTH)
     private var waitingForKeyframeAfterDrop = false
 
     override fun start() {
@@ -54,6 +56,7 @@ class StreamServer(
 
     override fun stop() {
         running.set(false)
+        signalQueues()
         closeActiveClient()
         try {
             serverSocket?.close()
@@ -68,40 +71,59 @@ class StreamServer(
 
     override fun sendPriority(packet: Packet) {
         if (!hasClient()) return
-        if (!priorityQueue.offer(packet)) {
-            priorityQueue.poll()
-            priorityQueue.offer(packet)
+        queueLock.withLock {
+            if (packet.type == PacketType.VIDEO_CONFIG) {
+                // Flush stale frames from the previous encoder configuration so they
+                // can never be sent after the new SPS/PPS.
+                videoQueue.clear()
+                waitingForKeyframeAfterDrop = true
+            }
+            if (priorityQueue.size >= MAX_PRIORITY_QUEUE_DEPTH) {
+                priorityQueue.removeFirst()
+            }
+            priorityQueue.addLast(packet)
+            hasData.signal()
         }
     }
 
     override fun sendVideoFrame(frameBytes: ByteArray, ptsUs: Long, isKeyFrame: Boolean, isHevc: Boolean) {
         if (!hasClient()) return
 
-        if (waitingForKeyframeAfterDrop) {
-            if (!isKeyFrame) return
-            waitingForKeyframeAfterDrop = false
+        var requestKeyframe = false
+        queueLock.withLock {
+            if (waitingForKeyframeAfterDrop) {
+                if (!isKeyFrame) return
+                waitingForKeyframeAfterDrop = false
+            }
+
+            var flags = if (isKeyFrame) PacketFlags.KEYFRAME.toInt() else 0
+            if (isHevc) flags = flags or PacketFlags.CODEC_HEVC.toInt()
+
+            val packet = Packet(
+                type = PacketType.VIDEO_FRAME,
+                flags = flags.toByte(),
+                ptsUs = ptsUs,
+                payload = frameBytes,
+            )
+
+            if (videoQueue.size >= MAX_VIDEO_QUEUE_DEPTH) {
+                // Video queue congested: drop the entire stale GOP and wait for a clean IDR keyframe
+                videoQueue.clear()
+                if (isKeyFrame) {
+                    videoQueue.addLast(packet)
+                    waitingForKeyframeAfterDrop = false
+                } else {
+                    waitingForKeyframeAfterDrop = true
+                    requestKeyframe = true
+                }
+            } else {
+                videoQueue.addLast(packet)
+            }
+            hasData.signal()
         }
 
-        var flags = if (isKeyFrame) PacketFlags.KEYFRAME.toInt() else 0
-        if (isHevc) flags = flags or PacketFlags.CODEC_HEVC.toInt()
-
-        val packet = Packet(
-            type = PacketType.VIDEO_FRAME,
-            flags = flags.toByte(),
-            ptsUs = ptsUs,
-            payload = frameBytes,
-        )
-
-        if (!mediaQueue.offer(packet)) {
-            // Queue congested: drop stale frames and ask encoder for a clean IDR keyframe
-            mediaQueue.clear()
-            if (isKeyFrame) {
-                mediaQueue.offer(packet)
-                waitingForKeyframeAfterDrop = false
-            } else {
-                waitingForKeyframeAfterDrop = true
-                listener.onKeyframeRequested()
-            }
+        if (requestKeyframe) {
+            listener.onKeyframeRequested()
         }
     }
 
@@ -113,10 +135,43 @@ class StreamServer(
             ptsUs = ptsUs,
             payload = opusBytes,
         )
-        // Drop oldest audio packet if saturated rather than stalling video
-        if (!mediaQueue.offer(packet)) {
-            mediaQueue.poll()
-            mediaQueue.offer(packet)
+        queueLock.withLock {
+            // Drop oldest audio packet only — NEVER evict video frames
+            if (audioQueue.size >= MAX_AUDIO_QUEUE_DEPTH) {
+                audioQueue.removeFirst()
+            }
+            audioQueue.addLast(packet)
+            hasData.signal()
+        }
+    }
+
+    private fun signalQueues() {
+        queueLock.withLock {
+            hasData.signalAll()
+        }
+    }
+
+    private fun pollNextPacket(sessionOpen: AtomicBoolean): Packet? {
+        queueLock.withLock {
+            while (
+                running.get() &&
+                sessionOpen.get() &&
+                priorityQueue.isEmpty() &&
+                audioQueue.isEmpty() &&
+                videoQueue.isEmpty()
+            ) {
+                try {
+                    hasData.await(20, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    return null
+                }
+            }
+            return when {
+                priorityQueue.isNotEmpty() -> priorityQueue.removeFirst()
+                audioQueue.isNotEmpty() -> audioQueue.removeFirst()
+                videoQueue.isNotEmpty() -> videoQueue.removeFirst()
+                else -> null
+            }
         }
     }
 
@@ -148,9 +203,12 @@ class StreamServer(
         socket.tcpNoDelay = true
         socket.sendBufferSize = 512 * 1024
         activeClient.set(socket)
-        priorityQueue.clear()
-        mediaQueue.clear()
-        waitingForKeyframeAfterDrop = false
+        queueLock.withLock {
+            priorityQueue.clear()
+            videoQueue.clear()
+            audioQueue.clear()
+            waitingForKeyframeAfterDrop = true
+        }
 
         val remote = socket.remoteSocketAddress?.toString() ?: "usb-client"
         Log.i(TAG, "Client connected: $remote")
@@ -192,9 +250,7 @@ class StreamServer(
                 listener.onKeyframeRequested()
 
                 while (running.get() && sessionOpen.get() && !socket.isClosed) {
-                    val nextPacket = priorityQueue.poll()
-                        ?: mediaQueue.poll(15, TimeUnit.MILLISECONDS)
-                        ?: continue
+                    val nextPacket = pollNextPacket(sessionOpen) ?: continue
                     PacketProtocol.writePacket(out, nextPacket)
                 }
             } catch (e: IOException) {
@@ -219,6 +275,7 @@ class StreamServer(
             if (running.get()) Log.i(TAG, "Client disconnected: ${e.message}")
         } finally {
             sessionOpen.set(false)
+            signalQueues()
             try {
                 socket.close()
             } catch (_: Throwable) {
@@ -271,6 +328,8 @@ class StreamServer(
 
     companion object {
         private const val TAG = "StreamServer"
-        private const val MAX_MEDIA_QUEUE_DEPTH = 6
+        private const val MAX_PRIORITY_QUEUE_DEPTH = 64
+        private const val MAX_VIDEO_QUEUE_DEPTH = 12
+        private const val MAX_AUDIO_QUEUE_DEPTH = 16
     }
 }

@@ -7,16 +7,17 @@ import java.io.DataInputStream
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
-import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * Android Open Accessory (AOA) USB Bulk transport.
  * Works over a standard USB charging/data cable WITHOUT enabling USB Debugging or ADB.
  *
- * Uses a 16 KiB buffered reader and chunked writer to satisfy Android `/dev/usb_accessory`
- * kernel bulk transfer alignment constraints.
+ * Uses a 16 KiB buffered reader, chunked writer, and isolated priority/video/audio queues
+ * so audio packets can never evict H.264/H.265 video reference frames.
  */
 class UsbAccessoryTransport(
     private val pfd: ParcelFileDescriptor,
@@ -24,20 +25,24 @@ class UsbAccessoryTransport(
 ) : StreamTransport {
 
     private val running = AtomicBoolean(false)
-    private val priorityQueue = LinkedBlockingQueue<Packet>(64)
-    private val mediaQueue = LinkedBlockingQueue<Packet>(MAX_MEDIA_QUEUE_DEPTH)
-
-    @Volatile
-    private var waitingForKeyframeAfterDrop = false
+    private val queueLock = ReentrantLock()
+    private val hasData = queueLock.newCondition()
+    private val priorityQueue = ArrayDeque<Packet>(MAX_PRIORITY_QUEUE_DEPTH)
+    private val videoQueue = ArrayDeque<Packet>(MAX_VIDEO_QUEUE_DEPTH)
+    private val audioQueue = ArrayDeque<Packet>(MAX_AUDIO_QUEUE_DEPTH)
+    private var waitingForKeyframeAfterDrop = true
 
     private var writerThread: Thread? = null
     private var readerThread: Thread? = null
 
     override fun start() {
         if (!running.compareAndSet(false, true)) return
-        priorityQueue.clear()
-        mediaQueue.clear()
-        waitingForKeyframeAfterDrop = false
+        queueLock.withLock {
+            priorityQueue.clear()
+            videoQueue.clear()
+            audioQueue.clear()
+            waitingForKeyframeAfterDrop = true
+        }
 
         listener.onClientConnected("USB Accessory (No Debugging)")
 
@@ -74,9 +79,7 @@ class UsbAccessoryTransport(
                 listener.onKeyframeRequested()
 
                 while (running.get()) {
-                    val next = priorityQueue.poll()
-                        ?: mediaQueue.poll(15, TimeUnit.MILLISECONDS)
-                        ?: continue
+                    val next = pollNextPacket() ?: continue
                     writePacketChunked(outputStream, next)
                 }
             } catch (e: IOException) {
@@ -108,38 +111,54 @@ class UsbAccessoryTransport(
 
     override fun sendPriority(packet: Packet) {
         if (!running.get()) return
-        if (!priorityQueue.offer(packet)) {
-            priorityQueue.poll()
-            priorityQueue.offer(packet)
+        queueLock.withLock {
+            if (packet.type == PacketType.VIDEO_CONFIG) {
+                videoQueue.clear()
+                waitingForKeyframeAfterDrop = true
+            }
+            if (priorityQueue.size >= MAX_PRIORITY_QUEUE_DEPTH) {
+                priorityQueue.removeFirst()
+            }
+            priorityQueue.addLast(packet)
+            hasData.signal()
         }
     }
 
     override fun sendVideoFrame(frameBytes: ByteArray, ptsUs: Long, isKeyFrame: Boolean, isHevc: Boolean) {
         if (!running.get()) return
-        if (waitingForKeyframeAfterDrop) {
-            if (!isKeyFrame) return
-            waitingForKeyframeAfterDrop = false
-        }
-
-        var flags = if (isKeyFrame) PacketFlags.KEYFRAME.toInt() else 0
-        if (isHevc) flags = flags or PacketFlags.CODEC_HEVC.toInt()
-
-        val packet = Packet(
-            type = PacketType.VIDEO_FRAME,
-            flags = flags.toByte(),
-            ptsUs = ptsUs,
-            payload = frameBytes,
-        )
-
-        if (!mediaQueue.offer(packet)) {
-            mediaQueue.clear()
-            if (isKeyFrame) {
-                mediaQueue.offer(packet)
+        var requestKeyframe = false
+        queueLock.withLock {
+            if (waitingForKeyframeAfterDrop) {
+                if (!isKeyFrame) return
                 waitingForKeyframeAfterDrop = false
-            } else {
-                waitingForKeyframeAfterDrop = true
-                listener.onKeyframeRequested()
             }
+
+            var flags = if (isKeyFrame) PacketFlags.KEYFRAME.toInt() else 0
+            if (isHevc) flags = flags or PacketFlags.CODEC_HEVC.toInt()
+
+            val packet = Packet(
+                type = PacketType.VIDEO_FRAME,
+                flags = flags.toByte(),
+                ptsUs = ptsUs,
+                payload = frameBytes,
+            )
+
+            if (videoQueue.size >= MAX_VIDEO_QUEUE_DEPTH) {
+                videoQueue.clear()
+                if (isKeyFrame) {
+                    videoQueue.addLast(packet)
+                    waitingForKeyframeAfterDrop = false
+                } else {
+                    waitingForKeyframeAfterDrop = true
+                    requestKeyframe = true
+                }
+            } else {
+                videoQueue.addLast(packet)
+            }
+            hasData.signal()
+        }
+        if (requestKeyframe) {
+            listener.onKeyframeRequested()
         }
     }
 
@@ -151,9 +170,35 @@ class UsbAccessoryTransport(
             ptsUs = ptsUs,
             payload = opusBytes,
         )
-        if (!mediaQueue.offer(packet)) {
-            mediaQueue.poll()
-            mediaQueue.offer(packet)
+        queueLock.withLock {
+            if (audioQueue.size >= MAX_AUDIO_QUEUE_DEPTH) {
+                audioQueue.removeFirst()
+            }
+            audioQueue.addLast(packet)
+            hasData.signal()
+        }
+    }
+
+    private fun pollNextPacket(): Packet? {
+        queueLock.withLock {
+            while (
+                running.get() &&
+                priorityQueue.isEmpty() &&
+                audioQueue.isEmpty() &&
+                videoQueue.isEmpty()
+            ) {
+                try {
+                    hasData.await(20, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    return null
+                }
+            }
+            return when {
+                priorityQueue.isNotEmpty() -> priorityQueue.removeFirst()
+                audioQueue.isNotEmpty() -> audioQueue.removeFirst()
+                videoQueue.isNotEmpty() -> videoQueue.removeFirst()
+                else -> null
+            }
         }
     }
 
@@ -199,6 +244,9 @@ class UsbAccessoryTransport(
 
     private fun stopInternal() {
         if (!running.compareAndSet(true, false)) return
+        queueLock.withLock {
+            hasData.signalAll()
+        }
         try {
             pfd.close()
         } catch (_: Throwable) {
@@ -213,6 +261,8 @@ class UsbAccessoryTransport(
     companion object {
         private const val TAG = "UsbAccessoryTransport"
         const val USB_BULK_BUFFER_SIZE = 16 * 1024
-        private const val MAX_MEDIA_QUEUE_DEPTH = 6
+        private const val MAX_PRIORITY_QUEUE_DEPTH = 64
+        private const val MAX_VIDEO_QUEUE_DEPTH = 12
+        private const val MAX_AUDIO_QUEUE_DEPTH = 16
     }
 }

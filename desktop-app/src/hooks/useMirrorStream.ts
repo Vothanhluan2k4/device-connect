@@ -91,8 +91,8 @@ export function useMirrorStream(
       () => {
         sendRawPacket(PacketType.REQUEST_KEYFRAME, new Uint8Array(0));
       },
-      (errMsg) => {
-        setTelemetry((prev) => ({ ...prev, error: errMsg }));
+      (errMsg: string | null) => {
+        setTelemetry((prev) => (prev.error === errMsg ? prev : { ...prev, error: errMsg }));
       },
     );
     videoDecoderRef.current = videoDecoder;

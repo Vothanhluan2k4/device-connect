@@ -1,4 +1,4 @@
-import { concatBytes, extractVideoCodecString } from './annexB';
+import { concatBytes, containsParameterSets, extractVideoCodecString } from './annexB';
 
 export interface VideoDecoderStats {
   fps: number;
@@ -14,6 +14,9 @@ export class VideoStreamDecoder {
   private isHevc = false;
   private waitingForKeyframe = true;
   private codecString = 'avc1.42e029';
+  private accelMode: HardwareAcceleration = 'no-preference';
+  private consecutiveErrors = 0;
+  private lastKeyframeReqMs = 0;
 
   private frameCountWindow = 0;
   private lastFpsTick = performance.now();
@@ -26,7 +29,7 @@ export class VideoStreamDecoder {
     private readonly onFrame: (frame: VideoFrame) => void,
     private readonly onStats: (stats: VideoDecoderStats) => void,
     private readonly onRequestKeyframe: () => void,
-    private readonly onError: (message: string) => void,
+    private readonly onError: (message: string | null) => void,
   ) {}
 
   configure(configBytes: Uint8Array, isHevc: boolean): void {
@@ -34,16 +37,87 @@ export class VideoStreamDecoder {
     this.isHevc = isHevc;
     this.codecString = extractVideoCodecString(configBytes, isHevc);
     this.waitingForKeyframe = true;
+    this.consecutiveErrors = 0;
+    this.accelMode = 'no-preference';
 
+    this.onError(null);
+    this.createAndConfigureDecoder();
+  }
+
+  decode(frameBytes: Uint8Array, ptsUs: bigint, isKeyframe: boolean): void {
+    if (!this.decoder || this.decoder.state !== 'configured') {
+      if (this.codecConfig && isKeyframe) {
+        this.createAndConfigureDecoder();
+      } else {
+        return;
+      }
+    }
+
+    const decoder = this.decoder;
+    if (!decoder || decoder.state !== 'configured') return;
+
+    if (this.waitingForKeyframe) {
+      if (!isKeyframe) return;
+      this.waitingForKeyframe = false;
+    }
+
+    // Drop stale delta frames if decode queue backs up to keep latency low
+    if (decoder.decodeQueueSize > 8 && !isKeyframe) {
+      this.droppedFrames++;
+      this.waitingForKeyframe = true;
+      this.requestKeyframeThrottled();
+      this.emitStats();
+      return;
+    }
+
+    const chunkBytes =
+      isKeyframe && this.codecConfig && !containsParameterSets(frameBytes, this.isHevc)
+        ? concatBytes(this.codecConfig, frameBytes)
+        : frameBytes;
+
+    try {
+      const chunk = new EncodedVideoChunk({
+        type: isKeyframe ? 'key' : 'delta',
+        timestamp: Number(ptsUs),
+        data: chunkBytes,
+      });
+      decoder.decode(chunk);
+    } catch (err) {
+      this.handleDecodeFailure((err as Error).message);
+    }
+  }
+
+  resetForOrientationChange(): void {
+    this.waitingForKeyframe = true;
+    this.consecutiveErrors = 0;
+    this.onError(null);
+    this.disposeDecoderOnly();
+  }
+
+  destroy(): void {
+    this.disposeDecoderOnly();
+    this.codecConfig = null;
+  }
+
+  private createAndConfigureDecoder(): void {
     this.disposeDecoderOnly();
 
     if (typeof VideoDecoder === 'undefined') {
-      this.onError('WebCodecs VideoDecoder is unavailable in this browser runtime.');
+      this.onError('Trình giải mã WebCodecs không khả dụng trên hệ thống này.');
       return;
     }
 
     const decoder = new VideoDecoder({
       output: (frame: VideoFrame) => {
+        if (this.decoder !== decoder) {
+          frame.close();
+          return;
+        }
+        if (this.consecutiveErrors > 0) {
+          this.consecutiveErrors = 0;
+          this.onError(null);
+        }
+
         const dimsChanged =
           frame.displayWidth !== this.lastWidth || frame.displayHeight !== this.lastHeight;
         this.lastWidth = frame.displayWidth;
@@ -67,65 +141,67 @@ export class VideoStreamDecoder {
         }
       },
       error: (err: DOMException) => {
-        this.waitingForKeyframe = true;
-        this.onError(`VideoDecoder error: ${err.message}`);
-        this.onRequestKeyframe();
+        if (this.decoder !== decoder) return;
+        this.handleDecodeFailure(err.message || 'Decoding error');
       },
     });
 
-    // Omit `description` so Chromium operates in Annex-B mode (matching MediaCodec directly)
-    decoder.configure({
-      codec: this.codecString,
-      optimizeForLatency: true,
-      hardwareAcceleration: 'prefer-hardware',
-    });
-
-    this.decoder = decoder;
-    this.emitStats();
-  }
-
-  decode(frameBytes: Uint8Array, ptsUs: bigint, isKeyframe: boolean): void {
-    const decoder = this.decoder;
-    if (!decoder || decoder.state !== 'configured') return;
-
-    if (this.waitingForKeyframe) {
-      if (!isKeyframe) return;
-      this.waitingForKeyframe = false;
-    }
-
-    // Drop stale delta frames if decode queue backs up to keep latency low
-    if (decoder.decodeQueueSize > 3 && !isKeyframe) {
-      this.droppedFrames++;
-      this.waitingForKeyframe = true;
-      this.onRequestKeyframe();
-      this.emitStats();
-      return;
-    }
-
-    const chunkBytes = isKeyframe ? concatBytes(this.codecConfig, frameBytes) : frameBytes;
-
     try {
-      const chunk = new EncodedVideoChunk({
-        type: isKeyframe ? 'key' : 'delta',
-        timestamp: Number(ptsUs),
-        data: chunkBytes,
+      // Omit `description` so Chromium operates in Annex-B mode (matching Android MediaCodec)
+      decoder.configure({
+        codec: this.codecString,
+        optimizeForLatency: true,
+        hardwareAcceleration: this.accelMode,
       });
-      decoder.decode(chunk);
-    } catch (err) {
+      this.decoder = decoder;
       this.waitingForKeyframe = true;
-      this.onError(`Decode failed: ${(err as Error).message}`);
-      this.onRequestKeyframe();
+      this.emitStats();
+    } catch (err) {
+      try {
+        decoder.close();
+      } catch {
+        // ignore
+      }
+      if (this.accelMode !== 'prefer-software') {
+        this.accelMode = 'prefer-software';
+        this.createAndConfigureDecoder();
+      } else {
+        this.onError(`Không thể khởi tạo bộ giải mã video: ${(err as Error).message}`);
+      }
     }
   }
 
-  resetForOrientationChange(): void {
+  private handleDecodeFailure(reason: string): void {
     this.waitingForKeyframe = true;
-    this.disposeDecoderOnly();
+    this.consecutiveErrors++;
+
+    // WebCodecs VideoDecoder transitions permanently to 'closed' on error — always recreate it.
+    // On high portrait resolutions (e.g. >2048px height like 976x2160), Windows DXVA H.264
+    // hardware decoders can fail; fall back automatically to software decoding.
+    if (this.accelMode !== 'prefer-software') {
+      this.accelMode = 'prefer-software';
+    }
+
+    if (this.codecConfig) {
+      this.createAndConfigureDecoder();
+    } else {
+      this.disposeDecoderOnly();
+    }
+
+    this.requestKeyframeThrottled();
+
+    // Only show a user-facing banner if recovery fails repeatedly (ignore transient 1-frame switches)
+    if (this.consecutiveErrors >= 3) {
+      this.onError(`Đang khôi phục luồng hình ảnh (${reason})…`);
+    }
   }
 
-  destroy(): void {
-    this.disposeDecoderOnly();
-    this.codecConfig = null;
+  private requestKeyframeThrottled(): void {
+    const now = performance.now();
+    if (now - this.lastKeyframeReqMs >= 250) {
+      this.lastKeyframeReqMs = now;
+      this.onRequestKeyframe();
+    }
   }
 
   private disposeDecoderOnly(): void {
