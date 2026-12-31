@@ -225,7 +225,10 @@ export function DeviceSidebar({
       <div className="sidebar-footer">
         <div className="footer-status">
           <span className={`status-dot ${diagnostics?.usbAoaAvailable ? '' : 'warn'}`} />
-          <span>{activeSession ? 'Đang kết nối' : 'Sẵn sàng'}</span>
+          <span>
+            {activeSession ? 'Đang kết nối' : 'Sẵn sàng'}
+            {diagnostics?.appVersion ? ` · v${diagnostics.appVersion}` : ''}
+          </span>
         </div>
         <div className="footer-icons">
           <button

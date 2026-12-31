@@ -175,6 +175,12 @@ export function SettingsModal({
           <>
             <div className="diag-list">
               <div className="diag-row">
+                <span>Phiên bản Desktop</span>
+                <span className="diag-ok">
+                  v{diagnostics?.appVersion ?? '1.0.0'} · Protocol v{diagnostics?.protocolVersion ?? 1}
+                </span>
+              </div>
+              <div className="diag-row">
                 <span>USB / Mạng nội bộ</span>
                 <span className={diagnostics?.usbAoaAvailable ? 'diag-ok' : 'diag-warn'}>
                   {diagnostics?.usbAoaAvailable ? 'Sẵn sàng' : 'Chưa khả dụng'}

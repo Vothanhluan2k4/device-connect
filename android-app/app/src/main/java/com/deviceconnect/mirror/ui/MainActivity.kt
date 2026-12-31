@@ -343,6 +343,13 @@ class MainActivity : AppCompatActivity() {
             dialog.dismiss()
         }
 
+        val appVer = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.0"
+        } catch (_: Throwable) {
+            "1.0.0"
+        }
+        sheetBinding.sheetVersionText.text = "Device Connect v$appVer · Protocol v1"
+
         dialog.show()
     }
 

@@ -550,8 +550,14 @@ class MirrorForegroundService : Service(), StreamServerListener {
 
     override fun buildHelloPayload(): ByteArray {
         val spec = videoEncoder?.currentSpec ?: buildCurrentVideoSpec()
+        val appVer = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.0"
+        } catch (_: Throwable) {
+            "1.0.0"
+        }
         val obj = JSONObject().apply {
             put("protocolVersion", 1)
+            put("appVersion", appVer)
             put("platform", "android")
             put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
             put("osVersion", Build.VERSION.RELEASE)

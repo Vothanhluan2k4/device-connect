@@ -64,6 +64,7 @@ export interface WirePacket {
 
 export interface DeviceHelloPayload {
   protocolVersion: number;
+  appVersion?: string;
   platform: 'android' | 'ios';
   deviceName: string;
   osVersion: string;
@@ -113,6 +114,8 @@ export interface SessionInfo {
 }
 
 export interface EnvironmentDiagnostics {
+  appVersion: string;
+  protocolVersion: number;
   usbAoaAvailable: boolean;
   adbPath: string | null;
   adbVersion: string | null;

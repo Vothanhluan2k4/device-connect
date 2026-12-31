@@ -88,6 +88,8 @@ function registerIpcHandlers(): void {
       usbmuxClient.isAvailable(),
     ]);
     return {
+      appVersion: app.getVersion(),
+      protocolVersion: 1,
       usbAoaAvailable,
       adbPath: adbManager.resolveAdbPath(),
       adbVersion,

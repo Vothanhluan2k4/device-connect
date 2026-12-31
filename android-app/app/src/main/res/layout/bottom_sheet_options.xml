@@ -96,4 +96,15 @@
         android:text="Android 13+: Nếu bị mờ, vào Thông tin ứng dụng → ⋮ → Cho phép cài đặt bị hạn chế."
         android:textColor="@color/text_secondary"
         android:textSize="12sp" />
+
+    <TextView
+        android:id="@+id/sheetVersionText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:fontFamily="monospace"
+        android:gravity="center"
+        android:text="Device Connect v1.0.0 · Protocol v1"
+        android:textColor="@color/text_muted"
+        android:textSize="11sp" />
 </LinearLayout>
