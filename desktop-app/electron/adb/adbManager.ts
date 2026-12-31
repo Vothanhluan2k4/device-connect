@@ -106,8 +106,19 @@ export class AdbManager {
 
   resolveBundledApkPath(): string | null {
     const candidates = [
-      path.join(process.resourcesPath ?? '', 'resources', 'apk', 'device-connect-android.apk'),
-      path.join(process.cwd(), 'resources', 'apk', 'device-connect-android.apk'),
+      path.join(process.resourcesPath ?? '', 'resources', 'apk', 'device-connect.apk'),
+      path.join(process.cwd(), 'resources', 'apk', 'device-connect.apk'),
+      path.resolve(
+        process.cwd(),
+        '..',
+        'android-app',
+        'app',
+        'build',
+        'outputs',
+        'apk',
+        'debug',
+        'device-connect.apk',
+      ),
       path.resolve(
         process.cwd(),
         '..',

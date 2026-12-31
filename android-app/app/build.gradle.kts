@@ -43,6 +43,17 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
+
+    applicationVariants.all {
+        outputs.all {
+            val output = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
+            output.outputFileName = if (buildType.name == "debug") {
+                "device-connect.apk"
+            } else {
+                "device-connect-${buildType.name}.apk"
+            }
+        }
+    }
 }
 
 dependencies {

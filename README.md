@@ -54,13 +54,13 @@ device-connect/
 
 ### Bước 1: Cài app **Device Connect** lên điện thoại Android (chỉ làm 1 lần)
 
-* **Cách nhanh:** Tải file `device-connect-android-debug-apk` từ tab **Actions** trên GitHub (chọn lần chạy CI xanh mới nhất → mục *Artifacts*).
+* **Cách nhanh:** Tải file `device-connect-apk` (`device-connect.apk`) từ tab **Actions** trên GitHub (chọn lần chạy CI xanh mới nhất → mục *Artifacts*).
 * **Hoặc tự build từ mã nguồn:**
   ```bash
   cd android-app
   ./gradlew testDebugUnitTest assembleDebug
   ```
-  File APK sau khi build nằm tại: `android-app/app/build/outputs/apk/debug/app-debug.apk`.
+  File APK sau khi build nằm tại: `android-app/app/build/outputs/apk/debug/device-connect.apk`.
 * Chép file `.apk` sang điện thoại (qua cáp USB, Zalo, Drive...) và bấm cài đặt bình thường. **Không cần bật Developer Options hay USB Debugging.**
 
 #### Bật quyền điều khiển chuột/bàn phím (tùy chọn)
