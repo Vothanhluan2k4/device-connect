@@ -34,7 +34,7 @@ interface StreamServerListener {
 class StreamServer(
     private val port: Int = PacketProtocol.DEFAULT_PORT,
     private val listener: StreamServerListener,
-) {
+) : StreamTransport {
     private val running = AtomicBoolean(false)
     private val activeClient = AtomicReference<Socket?>(null)
 
@@ -47,12 +47,12 @@ class StreamServer(
     @Volatile
     private var waitingForKeyframeAfterDrop = false
 
-    fun start() {
+    override fun start() {
         if (!running.compareAndSet(false, true)) return
         acceptThread = Thread(::acceptLoop, "DeviceConnect-TcpAccept").apply { start() }
     }
 
-    fun stop() {
+    override fun stop() {
         running.set(false)
         closeActiveClient()
         try {
@@ -64,9 +64,9 @@ class StreamServer(
         acceptThread = null
     }
 
-    fun hasClient(): Boolean = activeClient.get()?.isConnected == true
+    override fun hasClient(): Boolean = activeClient.get()?.isConnected == true
 
-    fun sendPriority(packet: Packet) {
+    override fun sendPriority(packet: Packet) {
         if (!hasClient()) return
         if (!priorityQueue.offer(packet)) {
             priorityQueue.poll()
@@ -74,7 +74,7 @@ class StreamServer(
         }
     }
 
-    fun sendVideoFrame(frameBytes: ByteArray, ptsUs: Long, isKeyFrame: Boolean, isHevc: Boolean) {
+    override fun sendVideoFrame(frameBytes: ByteArray, ptsUs: Long, isKeyFrame: Boolean, isHevc: Boolean) {
         if (!hasClient()) return
 
         if (waitingForKeyframeAfterDrop) {
@@ -105,7 +105,7 @@ class StreamServer(
         }
     }
 
-    fun sendAudioFrame(opusBytes: ByteArray, ptsUs: Long) {
+    override fun sendAudioFrame(opusBytes: ByteArray, ptsUs: Long) {
         if (!hasClient()) return
         val packet = Packet(
             type = PacketType.AUDIO_FRAME,

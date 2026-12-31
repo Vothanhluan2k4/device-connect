@@ -2,14 +2,14 @@
 <resources>
     <string name="app_name">Device Connect</string>
     <string name="accessibility_service_label">Device Connect Remote Control</string>
-    <string name="accessibility_service_description">Allows your laptop connected via USB to perform touch, scroll, and navigation gestures on this device.</string>
+    <string name="accessibility_service_description">Allows your laptop connected via USB cable to perform touch, scroll, and navigation gestures without USB Debugging.</string>
     <string name="notification_channel_name">Screen Mirroring</string>
     <string name="notification_title">Device Connect Active</string>
-    <string name="notification_text">Streaming screen via USB (port 27183)</string>
+    <string name="notification_text">Streaming screen over USB</string>
     <string name="action_start_mirror">Start USB Mirror</string>
     <string name="action_stop_mirror">Stop Mirror</string>
-    <string name="action_enable_accessibility">Enable Accessibility Control</string>
-    <string name="status_idle">Ready — connect USB cable &amp; start mirror</string>
-    <string name="status_waiting">Listening on USB port 27183…</string>
+    <string name="action_enable_accessibility">Enable Touch &amp; Keyboard Control</string>
+    <string name="status_idle">Plug in USB cable to auto-connect (no USB Debugging needed)</string>
+    <string name="status_waiting">Waiting for Laptop over USB…</string>
     <string name="status_streaming">Streaming to Laptop</string>
 </resources>

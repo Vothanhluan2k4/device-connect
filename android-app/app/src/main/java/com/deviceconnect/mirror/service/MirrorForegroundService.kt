@@ -7,11 +7,15 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.hardware.display.DisplayManager
+import android.hardware.usb.UsbAccessory
+import android.hardware.usb.UsbManager
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -38,6 +42,8 @@ import com.deviceconnect.mirror.network.PacketProtocol
 import com.deviceconnect.mirror.network.PacketType
 import com.deviceconnect.mirror.network.StreamServer
 import com.deviceconnect.mirror.network.StreamServerListener
+import com.deviceconnect.mirror.network.StreamTransport
+import com.deviceconnect.mirror.network.UsbAccessoryTransport
 import com.deviceconnect.mirror.ui.MainActivity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -47,6 +53,7 @@ import org.json.JSONObject
 data class MirrorUiState(
     val running: Boolean = false,
     val clientConnected: Boolean = false,
+    val transportLabel: String = "USB Cable (No Debugging)",
     val width: Int = 0,
     val height: Int = 0,
     val fps: Int = 60,
@@ -62,10 +69,12 @@ class MirrorForegroundService : Service(), StreamServerListener {
     private var mediaProjection: MediaProjection? = null
     private var videoEncoder: VideoEncoder? = null
     private var audioEncoder: AudioCaptureEncoder? = null
-    private var streamServer: StreamServer? = null
+    private var streamTransport: StreamTransport? = null
     private var clipboardSync: ClipboardSync? = null
     private var controlExecutor: ControlExecutor? = null
     private var displayManager: DisplayManager? = null
+    private var activeAccessory: UsbAccessory? = null
+    private var usbDetachReceiverRegistered = false
 
     private var requestedMaxSize: Int = 1080
     private var requestedFps: Int = 60
@@ -79,6 +88,16 @@ class MirrorForegroundService : Service(), StreamServerListener {
             Log.i(TAG, "MediaProjection stopped by system/user")
             stopMirrorSession()
             stopSelf()
+        }
+    }
+
+    private val usbDetachReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == UsbManager.ACTION_USB_ACCESSORY_DETACHED) {
+                Log.i(TAG, "USB cable detached — stopping AOA mirror session")
+                stopMirrorSession()
+                stopSelf()
+            }
         }
     }
 
@@ -112,6 +131,13 @@ class MirrorForegroundService : Service(), StreamServerListener {
                     @Suppress("DEPRECATION")
                     intent.getParcelableExtra(EXTRA_RESULT_DATA)
                 }
+                val accessory = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(EXTRA_USB_ACCESSORY, UsbAccessory::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(EXTRA_USB_ACCESSORY)
+                }
+
                 audioRequested = intent.getBooleanExtra(EXTRA_AUDIO_ENABLED, true)
                 requestedCodec = if (intent.getBooleanExtra(EXTRA_USE_HEVC, false)) {
                     VideoCodecType.H265
@@ -125,8 +151,8 @@ class MirrorForegroundService : Service(), StreamServerListener {
                     return START_NOT_STICKY
                 }
 
-                startForegroundWithProjectionType()
-                startMirrorSession(resultCode, resultData)
+                startForegroundWithProjectionType(isAoa = accessory != null)
+                startMirrorSession(resultCode, resultData, accessory)
             }
         }
         return START_NOT_STICKY
@@ -137,7 +163,7 @@ class MirrorForegroundService : Service(), StreamServerListener {
         super.onDestroy()
     }
 
-    private fun startForegroundWithProjectionType() {
+    private fun startForegroundWithProjectionType(isAoa: Boolean) {
         val manager = getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             CHANNEL_ID,
@@ -159,10 +185,16 @@ class MirrorForegroundService : Service(), StreamServerListener {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
+        val text = if (isAoa) {
+            "Streaming screen over USB cable (No USB Debugging)"
+        } else {
+            getString(R.string.notification_text)
+        }
+
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle(getString(R.string.notification_title))
-            .setContentText(getString(R.string.notification_text))
+            .setContentText(text)
             .setContentIntent(openIntent)
             .addAction(0, getString(R.string.action_stop_mirror), stopIntent)
             .setOngoing(true)
@@ -185,7 +217,11 @@ class MirrorForegroundService : Service(), StreamServerListener {
         }
     }
 
-    private fun startMirrorSession(resultCode: Int, resultData: Intent) {
+    private fun startMirrorSession(
+        resultCode: Int,
+        resultData: Intent,
+        requestedAccessory: UsbAccessory?,
+    ) {
         stopMirrorSession()
 
         val projectionMgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -199,7 +235,7 @@ class MirrorForegroundService : Service(), StreamServerListener {
         mediaProjection = projection
 
         val clipboard = ClipboardSync(this) { localText ->
-            streamServer?.sendPriority(
+            streamTransport?.sendPriority(
                 Packet(
                     type = PacketType.CLIPBOARD_SYNC,
                     payload = localText.toByteArray(Charsets.UTF_8),
@@ -214,15 +250,34 @@ class MirrorForegroundService : Service(), StreamServerListener {
             Pair(rawW, rawH)
         }
 
-        val server = StreamServer(PacketProtocol.DEFAULT_PORT, this)
-        streamServer = server
+        // Prefer USB Accessory (AOA — no USB Debugging); fall back to ADB TCP server if no accessory attached
+        val usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
+        val accessory = requestedAccessory ?: usbManager.accessoryList?.firstOrNull()
+        val pfd = if (accessory != null && usbManager.hasPermission(accessory)) {
+            usbManager.openAccessory(accessory)
+        } else {
+            null
+        }
+
+        val transportLabel: String
+        val transport: StreamTransport
+        if (pfd != null) {
+            activeAccessory = accessory
+            transport = UsbAccessoryTransport(pfd, this)
+            transportLabel = "USB Cable (AOA • No Debugging)"
+            registerUsbDetachReceiver()
+        } else {
+            transport = StreamServer(PacketProtocol.DEFAULT_PORT, this)
+            transportLabel = "ADB Fallback (127.0.0.1:27183)"
+        }
+        streamTransport = transport
 
         val spec = buildCurrentVideoSpec()
         val encoder = VideoEncoder(
             mediaProjection = projection,
             onVideoConfig = { configBytes, isHevc, activeSpec ->
                 val flags = if (isHevc) PacketFlags.CODEC_HEVC else PacketFlags.NONE
-                streamServer?.sendPriority(
+                streamTransport?.sendPriority(
                     Packet(
                         type = PacketType.VIDEO_CONFIG,
                         flags = flags,
@@ -238,7 +293,7 @@ class MirrorForegroundService : Service(), StreamServerListener {
                 )
             },
             onVideoFrame = { frameBytes, ptsUs, isKeyFrame, isHevc ->
-                streamServer?.sendVideoFrame(frameBytes, ptsUs, isKeyFrame, isHevc)
+                streamTransport?.sendVideoFrame(frameBytes, ptsUs, isKeyFrame, isHevc)
             },
             onError = { err ->
                 _uiState.value = _uiState.value.copy(lastError = err.message)
@@ -254,11 +309,12 @@ class MirrorForegroundService : Service(), StreamServerListener {
             it.registerDisplayListener(displayListener, mainHandler)
         }
 
-        server.start()
+        transport.start()
 
         _uiState.value = MirrorUiState(
             running = true,
-            clientConnected = false,
+            clientConnected = transport.hasClient(),
+            transportLabel = transportLabel,
             width = spec.width,
             height = spec.height,
             fps = spec.fps,
@@ -266,6 +322,18 @@ class MirrorForegroundService : Service(), StreamServerListener {
             codec = spec.codec,
             audioEnabled = audioEncoder != null,
         )
+    }
+
+    private fun registerUsbDetachReceiver() {
+        if (usbDetachReceiverRegistered) return
+        val filter = IntentFilter(UsbManager.ACTION_USB_ACCESSORY_DETACHED)
+        ContextCompat.registerReceiver(
+            this,
+            usbDetachReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        usbDetachReceiverRegistered = true
     }
 
     private fun maybeStartAudioCapture(projection: MediaProjection) {
@@ -285,12 +353,12 @@ class MirrorForegroundService : Service(), StreamServerListener {
         val audio = AudioCaptureEncoder(
             mediaProjection = projection,
             onAudioConfig = { cfgBytes ->
-                streamServer?.sendPriority(
+                streamTransport?.sendPriority(
                     Packet(type = PacketType.AUDIO_CONFIG, payload = cfgBytes),
                 )
             },
             onAudioFrame = { opusBytes, ptsUs ->
-                streamServer?.sendAudioFrame(opusBytes, ptsUs)
+                streamTransport?.sendAudioFrame(opusBytes, ptsUs)
             },
             onError = { err ->
                 Log.w(TAG, "Audio capture error (continuing video-only)", err)
@@ -305,7 +373,7 @@ class MirrorForegroundService : Service(), StreamServerListener {
         val newSpec = buildCurrentVideoSpec()
         encoder.reconfigure(newSpec)
         val flags = if (orientationChanged) PacketFlags.ORIENTATION_CHANGED else PacketFlags.NONE
-        streamServer?.sendPriority(
+        streamTransport?.sendPriority(
             Packet(
                 type = PacketType.HELLO,
                 flags = flags,
@@ -358,11 +426,20 @@ class MirrorForegroundService : Service(), StreamServerListener {
     }
 
     private fun stopMirrorSession() {
+        if (usbDetachReceiverRegistered) {
+            try {
+                unregisterReceiver(usbDetachReceiver)
+            } catch (_: Throwable) {
+            }
+            usbDetachReceiverRegistered = false
+        }
+        activeAccessory = null
+
         displayManager?.unregisterDisplayListener(displayListener)
         displayManager = null
 
-        streamServer?.stop()
-        streamServer = null
+        streamTransport?.stop()
+        streamTransport = null
 
         clipboardSync?.stop()
         clipboardSync = null
@@ -500,6 +577,7 @@ class MirrorForegroundService : Service(), StreamServerListener {
         const val EXTRA_RESULT_DATA = "extra_result_data"
         const val EXTRA_AUDIO_ENABLED = "extra_audio_enabled"
         const val EXTRA_USE_HEVC = "extra_use_hevc"
+        const val EXTRA_USB_ACCESSORY = "extra_usb_accessory"
 
         private val _uiState = MutableStateFlow(MirrorUiState())
         val uiState: StateFlow<MirrorUiState> = _uiState.asStateFlow()
